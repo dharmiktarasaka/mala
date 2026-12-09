@@ -146,20 +146,18 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
   const handleSaveLogForDate = async () => {
     const parsedMalas = parseInt(logMalaAmount, 10);
     if (isNaN(parsedMalas) || parsedMalas <= 0) {
-      Alert.alert('Notice', 'Please enter a valid whole number of Mala.');
+      Alert.alert('Notice', 'Please enter a valid number of Mala.');
       return;
     }
 
     setSubmittingLog(true);
     try {
-      const totalBeads = parsedMalas * logBeadsPerMala;
       const res: any = await apiClient.post('/counter/log-date', {
         date: selectedDate,
         malas: parsedMalas,
-        beads: totalBeads,
-        beadsPerMala: logBeadsPerMala,
+        beads: parsedMalas * 108,
+        beadsPerMala: 108,
         malaType: logPocket,
-        note: logNote.trim() || undefined,
       });
 
       if (res.data?.walletBalance !== undefined) {
@@ -171,13 +169,14 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
 
       setShowLogModal(false);
       setLogNote('');
+      const selectedPocketObj = MALA_POCKETS.find((p) => p.id === logPocket);
       Alert.alert(
-        'Sadhana Saved to Calendar! 🙏',
-        `Successfully logged ${parsedMalas} Mala (${totalBeads} beads in ${logBeadsPerMala}-bead system) on ${selectedDate} to your ${logPocket.replace('_', ' ').toUpperCase()} pocket.`
+        'Mala Saved! 🙏',
+        `${parsedMalas} Mala saved to your ${selectedPocketObj?.title || logPocket} account for ${formatDisplayDate(selectedDate)}.`
       );
       fetchCalendar();
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.message || 'Failed to save count to calendar date.');
+      Alert.alert('Error', err.response?.data?.message || 'Failed to save Mala to your account.');
     } finally {
       setSubmittingLog(false);
     }
@@ -493,10 +492,10 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
           <View style={[styles.modalBox, { backgroundColor: theme.surface }]}>
             <View style={styles.modalHeader}>
               <View style={styles.modalHeaderTitleBox}>
-                <Text style={{ fontSize: 20 }}>📅</Text>
+                <Text style={{ fontSize: 20 }}>📿</Text>
                 <View>
                   <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>
-                    Save Mala to Calendar Date
+                    Save Mala
                   </Text>
                   <Text style={[styles.modalSub, { color: Colors.primary }]}>
                     {formatDisplayDate(selectedDate)}
@@ -509,96 +508,9 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
             </View>
 
             <ScrollView contentContainerStyle={styles.modalScroll}>
-              {/* 3-System Mala Counting Options */}
+              {/* 1. Select Mala Type */}
               <Text style={[styles.modalFieldLabel, { color: theme.textPrimary }]}>
-                Mala Counting System (1 Mala = {logBeadsPerMala} beads)
-              </Text>
-              <View style={styles.systemPickRow}>
-                {[
-                  { count: 21, label: '21 Beads', hindi: 'लघु (21)' },
-                  { count: 56, label: '56 Beads', hindi: 'छप्पन (56)' },
-                  { count: 108, label: '108 Beads', hindi: 'महामाला (108)' },
-                ].map((s) => {
-                  const isSys = logBeadsPerMala === s.count;
-                  return (
-                    <TouchableOpacity
-                      key={s.count}
-                      onPress={() => setLogBeadsPerMala(s.count)}
-                      style={[
-                        styles.systemPickBtn,
-                        isSys
-                          ? { backgroundColor: Colors.primary, borderColor: Colors.primary }
-                          : { backgroundColor: theme.surfaceSubtle, borderColor: theme.border },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.systemPickBtnTitle,
-                          { color: isSys ? '#FFFFFF' : theme.textPrimary },
-                        ]}
-                      >
-                        {s.label}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.systemPickBtnSub,
-                          { color: isSys ? '#FFEDD5' : theme.textSecondary },
-                        ]}
-                      >
-                        {s.hindi}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* Mala Amount Presets */}
-              <Text style={[styles.modalFieldLabel, { color: theme.textPrimary, marginTop: 4 }]}>
-                Number of Mala to Save
-              </Text>
-              <View style={styles.presetsRow}>
-                {malaPresets.map((p) => (
-                  <TouchableOpacity
-                    key={p}
-                    onPress={() => setLogMalaAmount(String(p))}
-                    style={[
-                      styles.presetChip,
-                      logMalaAmount === String(p)
-                        ? { backgroundColor: Colors.primary, borderColor: Colors.primary }
-                        : { backgroundColor: theme.surfaceSubtle, borderColor: theme.border },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.presetChipText,
-                        { color: logMalaAmount === String(p) ? '#FFFFFF' : theme.textPrimary },
-                      ]}
-                    >
-                      {p} Mala
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {/* Custom Input */}
-              <View style={[styles.inputBox, { borderColor: theme.border, backgroundColor: theme.surfaceSubtle }]}>
-                <Text style={{ fontSize: 16 }}>📿</Text>
-                <TextInput
-                  style={[styles.textInput, { color: theme.textPrimary }]}
-                  keyboardType="number-pad"
-                  value={logMalaAmount}
-                  onChangeText={setLogMalaAmount}
-                  placeholder="Enter number of Mala"
-                  placeholderTextColor={theme.textMuted}
-                />
-                <Text style={{ fontSize: 12, color: theme.textSecondary, fontWeight: '700' }}>
-                  = {((parseInt(logMalaAmount, 10) || 0) * logBeadsPerMala).toLocaleString()} Beads ({logBeadsPerMala}b/Mala)
-                </Text>
-              </View>
-
-              {/* Select Pocket */}
-              <Text style={[styles.modalFieldLabel, { color: theme.textPrimary, marginTop: 14 }]}>
-                Select Sacred Mala Pocket to Credit:
+                1. Select Mala Type
               </Text>
               <View style={styles.pocketsSelectGrid}>
                 {MALA_POCKETS.map((pkt) => {
@@ -636,26 +548,68 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
                 })}
               </View>
 
-              {/* Optional Note */}
-              <Text style={[styles.modalFieldLabel, { color: theme.textPrimary, marginTop: 14 }]}>
-                Devotional Note / Mantra (Optional)
+              {/* 2. Enter Mala Number */}
+              <Text style={[styles.modalFieldLabel, { color: theme.textPrimary, marginTop: 16 }]}>
+                2. Enter Mala Number
               </Text>
-              <TextInput
-                style={[
-                  styles.noteInput,
-                  { color: theme.textPrimary, borderColor: theme.border, backgroundColor: theme.surfaceSubtle },
-                ]}
-                placeholder="e.g. Om Namah Shivaya morning sadhana 🙏"
-                placeholderTextColor={theme.textMuted}
-                value={logNote}
-                onChangeText={setLogNote}
-              />
+              <View style={styles.presetsRow}>
+                {malaPresets.map((p) => (
+                  <TouchableOpacity
+                    key={p}
+                    onPress={() => setLogMalaAmount(String(p))}
+                    style={[
+                      styles.presetChip,
+                      logMalaAmount === String(p)
+                        ? { backgroundColor: Colors.primary, borderColor: Colors.primary }
+                        : { backgroundColor: theme.surfaceSubtle, borderColor: theme.border },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.presetChipText,
+                        { color: logMalaAmount === String(p) ? '#FFFFFF' : theme.textPrimary },
+                      ]}
+                    >
+                      {p}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <View style={[styles.inputBox, { borderColor: theme.border, backgroundColor: theme.surfaceSubtle }]}>
+                <TouchableOpacity
+                  onPress={() => {
+                    const cur = parseInt(logMalaAmount, 10) || 1;
+                    if (cur > 1) setLogMalaAmount(String(cur - 1));
+                  }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 4 }}
+                >
+                  <Ionicons name="remove-circle-outline" size={24} color={Colors.primary} />
+                </TouchableOpacity>
+                <TextInput
+                  style={[styles.textInput, { color: theme.textPrimary, textAlign: 'center', fontSize: 18, fontWeight: '800' }]}
+                  keyboardType="number-pad"
+                  value={logMalaAmount}
+                  onChangeText={setLogMalaAmount}
+                  placeholder="Enter Mala"
+                  placeholderTextColor={theme.textMuted}
+                />
+                <TouchableOpacity
+                  onPress={() => {
+                    const cur = parseInt(logMalaAmount, 10) || 0;
+                    setLogMalaAmount(String(cur + 1));
+                  }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 4 }}
+                >
+                  <Ionicons name="add-circle-outline" size={24} color={Colors.primary} />
+                </TouchableOpacity>
+              </View>
 
               {/* Submit Save Button */}
               <TouchableOpacity
                 onPress={handleSaveLogForDate}
                 disabled={submittingLog}
-                style={[styles.saveDateBtn, { backgroundColor: Colors.primary }]}
+                style={[styles.saveDateBtn, { backgroundColor: Colors.primary, marginTop: 18 }]}
                 activeOpacity={0.88}
               >
                 {submittingLog ? (
@@ -664,7 +618,7 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
                   <>
                     <Ionicons name="checkmark-done" size={20} color="#FFFFFF" />
                     <Text style={styles.saveDateBtnText}>
-                      Save {logMalaAmount} Mala to {selectedDate}
+                      Save {logMalaAmount || 0} Mala to Account
                     </Text>
                   </>
                 )}
