@@ -62,6 +62,13 @@ export class CounterService {
       }
 
       const chosenType = dto.malaType || 'daily_sankalp';
+      const validSystems = [21, 56, 108];
+      const systemBeads =
+        dto.beadsPerMala && validSystems.includes(dto.beadsPerMala)
+          ? dto.beadsPerMala
+          : dto.targetCount && validSystems.includes(dto.targetCount)
+          ? dto.targetCount
+          : 108;
 
       // 1. Create practice session record
       const session = await (tx.malaPracticeSession.create as any)({
@@ -69,6 +76,7 @@ export class CounterService {
           userId,
           beadCount: dto.beadCount,
           targetCount: dto.targetCount,
+          beadsPerMala: systemBeads,
           durationSeconds: dto.durationSeconds,
           completedTarget: dto.completedTarget,
           soundEnabled: dto.soundEnabled ?? true,
@@ -147,14 +155,6 @@ export class CounterService {
       await this.evaluatePracticeAchievements(tx, userId, updatedStats.lifetimeCount, newStreak);
 
       // 4. Credit earned Mala to devotee wallet (supports 3-system option: 21, 56, or 108 beads per Mala)
-      const validSystems = [21, 56, 108];
-      const systemBeads =
-        dto.beadsPerMala && validSystems.includes(dto.beadsPerMala)
-          ? dto.beadsPerMala
-          : dto.targetCount && validSystems.includes(dto.targetCount)
-          ? dto.targetCount
-          : 108;
-
       const earnedMala = Math.floor(dto.beadCount / systemBeads) || (dto.completedTarget ? 1 : 0);
       let walletResult: any = null;
       if (earnedMala > 0) {
@@ -227,7 +227,19 @@ export class CounterService {
       const monthKey = dateKey.slice(0, 7); // "YYYY-MM"
 
       if (monthKey === targetMonth) {
-        const malas = Math.floor(s.beadCount / 108) || (s.completedTarget ? 1 : 0);
+        const validSystems = [21, 56, 108];
+        let malas: number;
+        if (s.beadsPerMala && validSystems.includes(s.beadsPerMala)) {
+          malas = Math.floor(s.beadCount / s.beadsPerMala) || (s.completedTarget ? 1 : 0);
+        } else if (s.beadCount % 108 === 0) {
+          malas = Math.floor(s.beadCount / 108);
+        } else if (s.beadCount % 56 === 0) {
+          malas = Math.floor(s.beadCount / 56);
+        } else if (s.beadCount % 21 === 0) {
+          malas = Math.floor(s.beadCount / 21);
+        } else {
+          malas = Math.floor(s.beadCount / 108) || (s.completedTarget ? 1 : 0);
+        }
         totalMalasInMonth += malas;
         totalBeadsInMonth += s.beadCount;
 
@@ -263,6 +275,8 @@ export class CounterService {
           targetCount: s.targetCount,
           durationSeconds: s.durationSeconds,
           completedTarget: s.completedTarget,
+          beadsPerMala: s.beadsPerMala,
+          malas,
           malaType: pkt,
           note: s.note,
           time: sDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),

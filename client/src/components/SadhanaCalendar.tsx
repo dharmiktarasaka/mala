@@ -489,7 +489,7 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
                 </View>
                 <View style={{ flex: 1, marginHorizontal: 8 }}>
                   <Text style={[styles.sessionBeadsText, { color: theme.textPrimary }]}>
-                    {sess.beadCount} beads ({sess.beadCount % 108 === 0 ? Math.floor(sess.beadCount / 108) : sess.beadCount % 56 === 0 ? Math.floor(sess.beadCount / 56) : sess.beadCount % 21 === 0 ? Math.floor(sess.beadCount / 21) : Math.floor(sess.beadCount / 108) || 1} Mala)
+                    {sess.beadCount} beads ({(sess as any).malas ?? (sess.beadCount % 108 === 0 ? Math.floor(sess.beadCount / 108) : sess.beadCount % 56 === 0 ? Math.floor(sess.beadCount / 56) : sess.beadCount % 21 === 0 ? Math.floor(sess.beadCount / 21) : Math.floor(sess.beadCount / 108) || 1)} Mala)
                   </Text>
                   {sess.note && (
                     <Text style={[styles.sessionNoteText, { color: Colors.accentGoldDark }]}>
