@@ -18,7 +18,7 @@ const resolveApiBase = () => {
     if (host !== 'localhost' && host !== '127.0.0.1') {
       return DEFAULT_PROD_API;
     }
-    return `http://${host}:3000/api/v1`;
+    return 'http://127.0.0.1:3000/api/v1';
   }
   return DEFAULT_PROD_API;
 };
@@ -35,7 +35,7 @@ const resolveSocketUrl = () => {
     if (host !== 'localhost' && host !== '127.0.0.1') {
       return DEFAULT_PROD_SOCKET;
     }
-    return `http://${host}:3000`;
+    return 'http://127.0.0.1:3000';
   }
   return DEFAULT_PROD_SOCKET;
 };
