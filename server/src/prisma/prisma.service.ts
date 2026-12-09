@@ -923,7 +923,19 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         return s;
       },
       findMany: async ({ where, orderBy, take }: any) => {
-        let list = self.memorySessions.filter((s) => s.userId === where.userId);
+        let list: any[];
+        if (mongoose.connection.readyState === 1 && mongoose.connection.db && where?.userId) {
+          try {
+            list = await mongoose.connection.db
+              .collection('counter_sessions')
+              .find({ userId: where.userId })
+              .toArray();
+          } catch {
+            list = self.memorySessions.filter((s) => s.userId === where.userId);
+          }
+        } else {
+          list = self.memorySessions.filter((s) => s.userId === where.userId);
+        }
         if (where?.startedAt) {
           if (where.startedAt.gte) list = list.filter((s) => new Date(s.startedAt) >= new Date(where.startedAt.gte));
           if (where.startedAt.lte) list = list.filter((s) => new Date(s.startedAt) <= new Date(where.startedAt.lte));
