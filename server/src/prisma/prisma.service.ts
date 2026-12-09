@@ -888,7 +888,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
           if (update.lifetimeCount !== undefined) s.lifetimeCount = update.lifetimeCount;
           if (update.currentStreakDays !== undefined) s.currentStreakDays = update.currentStreakDays;
           if (update.longestStreakDays !== undefined) s.longestStreakDays = update.longestStreakDays;
-          if (update.totalSessions?.increment) s.totalSessions += 1;
+          if (update.totalSessions?.increment) s.totalSessions = (s.totalSessions || 0) + 1;
         } else {
           s = { id: `s-${Date.now()}`, ...create };
           self.memoryStats.set(where.userId, s);

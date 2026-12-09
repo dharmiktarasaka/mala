@@ -9,6 +9,7 @@ import {
   TextInput,
   ScrollView,
   Alert,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../theme/colors';
@@ -55,7 +56,7 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
   const { mode, t } = useThemeStore();
   const theme = Colors[mode];
   const { updateWalletBalance, updatePockets } = useAuthStore();
-  const { setSelectedDate } = useCounterStore();
+  const { setSelectedDate, setStatsFromServer } = useCounterStore();
 
   const now = new Date();
   const [currentYear, setCurrentYear] = useState(now.getFullYear());
@@ -75,6 +76,8 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
   const [logPocket, setLogPocket] = useState<MalaPocketId>('daily_sankalp');
   const [logNote, setLogNote] = useState('');
   const [submittingLog, setSubmittingLog] = useState(false);
+  const [logError, setLogError] = useState('');
+  const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
 
   const monthParam = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
 
@@ -144,9 +147,12 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
   const malaPresets = [1, 2, 5, 11, 21, 51, 108];
 
   const handleSaveLogForDate = async () => {
+    setLogError('');
     const parsedMalas = parseInt(logMalaAmount, 10);
     if (isNaN(parsedMalas) || parsedMalas <= 0) {
-      Alert.alert('Notice', 'Please enter a valid number of Mala.');
+      const msg = 'Please enter a valid number of Mala (at least 1).';
+      setLogError(msg);
+      if (Platform.OS !== 'web') Alert.alert('Notice', msg);
       return;
     }
 
@@ -160,23 +166,37 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
         malaType: logPocket,
       });
 
-      if (res.data?.walletBalance !== undefined) {
-        updateWalletBalance(res.data.walletBalance);
+      const payload = res?.data ?? res;
+      if (payload?.walletBalance !== undefined) {
+        updateWalletBalance(payload.walletBalance);
       }
-      if (res.data?.pockets) {
-        updatePockets(res.data.pockets);
+      if (payload?.pockets) {
+        updatePockets(payload.pockets);
+      }
+      if (payload?.statistics) {
+        setStatsFromServer(payload.statistics);
       }
 
+      await fetchCalendar();
       setShowLogModal(false);
       setLogNote('');
       const selectedPocketObj = MALA_POCKETS.find((p) => p.id === logPocket);
-      Alert.alert(
-        'Mala Saved! 🙏',
-        `${parsedMalas} Mala saved to your ${selectedPocketObj?.title || logPocket} account for ${formatDisplayDate(selectedDate)}.`
-      );
-      fetchCalendar();
+      const successText = `${parsedMalas} Mala saved to ${selectedPocketObj?.title || logPocket} for ${formatDisplayDate(selectedDate)}!`;
+      setSaveSuccessMsg(successText);
+      setTimeout(() => setSaveSuccessMsg(''), 4500);
+      if (Platform.OS !== 'web') {
+        Alert.alert('Mala Saved! 🙏', successText);
+      }
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.message || 'Failed to save Mala to your account.');
+      const errMsg =
+        err?.response?.data?.message ||
+        err?.message ||
+        'Failed to save Mala to your account. Please check your connection and try again.';
+      const formatted = Array.isArray(errMsg) ? errMsg.join(', ') : String(errMsg);
+      setLogError(formatted);
+      if (Platform.OS !== 'web') {
+        Alert.alert('Error', formatted);
+      }
     } finally {
       setSubmittingLog(false);
     }
@@ -382,7 +402,10 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
 
           {/* Quick Log button */}
           <TouchableOpacity
-            onPress={() => setShowLogModal(true)}
+            onPress={() => {
+              setLogError('');
+              setShowLogModal(true);
+            }}
             style={styles.addMalaDateBtn}
             activeOpacity={0.85}
           >
@@ -390,6 +413,27 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
             <Text style={styles.addMalaDateBtnText}>Log Mala</Text>
           </TouchableOpacity>
         </View>
+
+        {saveSuccessMsg ? (
+          <View
+            style={{
+              backgroundColor: '#ECFDF5',
+              borderColor: '#6EE7B7',
+              borderWidth: 1,
+              borderRadius: 12,
+              padding: 12,
+              marginBottom: 12,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <Ionicons name="checkmark-circle" size={20} color="#059669" />
+            <Text style={{ color: '#065F46', fontSize: 13, fontWeight: '700', flex: 1 }}>
+              {saveSuccessMsg}
+            </Text>
+          </View>
+        ) : null}
 
         {selectedDayData && selectedDayData.totalMalas > 0 ? (
           <View style={styles.dayStatsContainer}>
@@ -604,6 +648,27 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
                   <Ionicons name="add-circle-outline" size={24} color={Colors.primary} />
                 </TouchableOpacity>
               </View>
+
+              {logError ? (
+                <View
+                  style={{
+                    backgroundColor: '#FEF2F2',
+                    borderColor: '#FCA5A5',
+                    borderWidth: 1,
+                    borderRadius: 10,
+                    padding: 10,
+                    marginTop: 14,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <Ionicons name="alert-circle" size={18} color="#DC2626" />
+                  <Text style={{ color: '#991B1B', fontSize: 12, fontWeight: '600', flex: 1 }}>
+                    {logError}
+                  </Text>
+                </View>
+              ) : null}
 
               {/* Submit Save Button */}
               <TouchableOpacity
