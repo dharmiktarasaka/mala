@@ -161,9 +161,10 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
       const res: any = await apiClient.post('/counter/log-date', {
         date: selectedDate,
         malas: parsedMalas,
-        beads: parsedMalas * 108,
-        beadsPerMala: 108,
+        beads: parsedMalas * logBeadsPerMala,
+        beadsPerMala: logBeadsPerMala,
         malaType: logPocket,
+        note: logNote.trim() || undefined,
       });
 
       const payload = res?.data ?? res;
@@ -592,9 +593,52 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
                 })}
               </View>
 
-              {/* 2. Enter Mala Number */}
-              <Text style={[styles.modalFieldLabel, { color: theme.textPrimary, marginTop: 16 }]}>
-                2. Enter Mala Number
+              {/* 2. Beads per Mala (21 / 56 / 108) */}
+              <Text style={[styles.modalFieldLabel, { color: theme.textPrimary, marginTop: 14 }]}>
+                2. Beads per Mala (1 Mala = {logBeadsPerMala} beads)
+              </Text>
+              <View style={styles.systemPickRow}>
+                {[
+                  { count: 21, label: '21 Beads', hindi: 'लघु (21)' },
+                  { count: 56, label: '56 Beads', hindi: 'छप्पन (56)' },
+                  { count: 108, label: '108 Beads', hindi: 'महामाला (108)' },
+                ].map((s) => {
+                  const isSys = logBeadsPerMala === s.count;
+                  return (
+                    <TouchableOpacity
+                      key={s.count}
+                      onPress={() => setLogBeadsPerMala(s.count)}
+                      style={[
+                        styles.systemPickBtn,
+                        isSys
+                          ? { backgroundColor: Colors.primary, borderColor: Colors.primary }
+                          : { backgroundColor: theme.surfaceSubtle, borderColor: theme.border },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.systemPickBtnTitle,
+                          { color: isSys ? '#FFFFFF' : theme.textPrimary },
+                        ]}
+                      >
+                        {s.label}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.systemPickBtnSub,
+                          { color: isSys ? '#FFEDD5' : theme.textSecondary },
+                        ]}
+                      >
+                        {s.hindi}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* 3. Enter Mala Number */}
+              <Text style={[styles.modalFieldLabel, { color: theme.textPrimary, marginTop: 14 }]}>
+                3. Enter Mala Number
               </Text>
               <View style={styles.presetsRow}>
                 {malaPresets.map((p) => (
@@ -648,6 +692,21 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
                   <Ionicons name="add-circle-outline" size={24} color={Colors.primary} />
                 </TouchableOpacity>
               </View>
+
+              {/* 4. Comment / Note (Optional) */}
+              <Text style={[styles.modalFieldLabel, { color: theme.textPrimary, marginTop: 14 }]}>
+                4. Comment (Optional)
+              </Text>
+              <TextInput
+                style={[
+                  styles.noteInput,
+                  { color: theme.textPrimary, borderColor: theme.border, backgroundColor: theme.surfaceSubtle },
+                ]}
+                placeholder="Add a comment or mantra note..."
+                placeholderTextColor={theme.textMuted}
+                value={logNote}
+                onChangeText={setLogNote}
+              />
 
               {logError ? (
                 <View
