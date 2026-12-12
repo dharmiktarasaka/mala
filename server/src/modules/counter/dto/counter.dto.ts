@@ -161,3 +161,33 @@ export class SetMalaCountDto {
   note?: string;
 }
 
+export class UpdateSessionDto {
+  @ApiProperty({ description: 'Updated number of Mala for this specific session (0 deletes the session)', example: 10, minimum: 0 })
+  @IsInt()
+  @Min(0)
+  malas: number;
+
+  @ApiProperty({
+    required: false,
+    enum: ['divya_mahamala', 'jackpot', 'ram_ram', 'extra', 'bonus', 'daily_sankalp', 'daily_21'],
+    description: 'Updated Mala type / pocket for this session',
+  })
+  @IsString()
+  @IsOptional()
+  malaType?: string;
+
+  @ApiProperty({
+    required: false,
+    description: 'System basis for 1 Mala count (21, 56, or 108 beads)',
+    example: 108,
+  })
+  @IsInt()
+  @IsOptional()
+  beadsPerMala?: number;
+
+  @ApiProperty({ required: false, description: 'Updated comment / note' })
+  @IsString()
+  @IsOptional()
+  note?: string;
+}
+

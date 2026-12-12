@@ -2,6 +2,9 @@ import {
   Controller,
   Get,
   Post,
+  Patch,
+  Delete,
+  Param,
   Body,
   Query,
   UseGuards,
@@ -10,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { CounterService } from './counter.service';
-import { RecordSessionDto, LogDateDto, RemoveMalaDto, SetMalaCountDto } from './dto/counter.dto';
+import { RecordSessionDto, LogDateDto, RemoveMalaDto, SetMalaCountDto, UpdateSessionDto } from './dto/counter.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser, RequestUser } from '../../common/decorators/current-user.decorator';
 
@@ -75,6 +78,27 @@ export class CounterController {
     @Body() dto: SetMalaCountDto,
   ) {
     return this.counterService.setMalaCountForDate(user.userId, dto);
+  }
+
+  @Patch('session/:id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Edit a specific recorded Mala session (count, pocket, note)' })
+  async updateSession(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateSessionDto,
+  ) {
+    return this.counterService.updateSession(user.userId, id, dto);
+  }
+
+  @Delete('session/:id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delete a specific recorded Mala session' })
+  async deleteSession(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+  ) {
+    return this.counterService.deleteSession(user.userId, id);
   }
 
   @Get('history')
