@@ -950,6 +950,44 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         }
         return list;
       },
+      update: async ({ where, data }: any) => {
+        const idx = self.memorySessions.findIndex((s) => s.id === where.id);
+        let updated: any = null;
+        if (idx !== -1) {
+          self.memorySessions[idx] = { ...self.memorySessions[idx], ...data };
+          updated = self.memorySessions[idx];
+        }
+        if (mongoose.connection.readyState === 1 && mongoose.connection.db && where?.id) {
+          try {
+            await mongoose.connection.db
+              .collection('counter_sessions')
+              .updateOne({ id: where.id }, { $set: data });
+            if (!updated) {
+              updated = await mongoose.connection.db
+                .collection('counter_sessions')
+                .findOne({ id: where.id });
+            }
+          } catch {}
+        }
+        self.saveToDisk();
+        return updated;
+      },
+      delete: async ({ where }: any) => {
+        const idx = self.memorySessions.findIndex((s) => s.id === where.id);
+        let removed: any = null;
+        if (idx !== -1) {
+          removed = self.memorySessions.splice(idx, 1)[0];
+        }
+        if (mongoose.connection.readyState === 1 && mongoose.connection.db && where?.id) {
+          try {
+            await mongoose.connection.db
+              .collection('counter_sessions')
+              .deleteOne({ id: where.id });
+          } catch {}
+        }
+        self.saveToDisk();
+        return removed;
+      },
     };
 
     // Override Friends

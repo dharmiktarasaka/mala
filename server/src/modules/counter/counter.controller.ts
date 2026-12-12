@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { CounterService } from './counter.service';
-import { RecordSessionDto, LogDateDto } from './dto/counter.dto';
+import { RecordSessionDto, LogDateDto, RemoveMalaDto, SetMalaCountDto } from './dto/counter.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser, RequestUser } from '../../common/decorators/current-user.decorator';
 
@@ -55,6 +55,26 @@ export class CounterController {
     @Body() dto: LogDateDto,
   ) {
     return this.counterService.logMalaForDate(user.userId, dto);
+  }
+
+  @Post('remove-mala')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Safely remove one or more Mala from a specific date (never negative)' })
+  async removeMalaForDate(
+    @CurrentUser() user: RequestUser,
+    @Body() dto: RemoveMalaDto,
+  ) {
+    return this.counterService.removeMalaForDate(user.userId, dto);
+  }
+
+  @Post('set-count')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Manually correct total Mala count for a specific date (auto-recalculates beads = Mala × 108)' })
+  async setMalaCountForDate(
+    @CurrentUser() user: RequestUser,
+    @Body() dto: SetMalaCountDto,
+  ) {
+    return this.counterService.setMalaCountForDate(user.userId, dto);
   }
 
   @Get('history')

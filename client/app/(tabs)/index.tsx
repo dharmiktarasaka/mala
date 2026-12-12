@@ -6,6 +6,9 @@ import {
   TouchableOpacity,
   StyleSheet,
   RefreshControl,
+  Modal,
+  TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -31,6 +34,123 @@ export default function HomeDashboard() {
   const [todayPockets, setTodayPockets] = useState<Record<string, number>>({});
   const [todayTotalMalas, setTodayTotalMalas] = useState(0);
   const [todaySessions, setTodaySessions] = useState(0);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [statusError, setStatusError] = useState('');
+  const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [editValue, setEditValue] = useState('0');
+
+  const getTodayKey = () => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  };
+
+  const handleQuickAddMala = async (amount = 1) => {
+    if (actionBusy) return;
+    setActionBusy(true);
+    setStatusError('');
+    try {
+      const todayKey = getTodayKey();
+      const res: any = await apiClient.post('/counter/log-date', {
+        date: todayKey,
+        malas: amount,
+        beads: amount * 108,
+        beadsPerMala: 108,
+        malaType: 'daily_sankalp',
+      });
+      const payload = res?.data ?? res;
+      if (payload?.walletBalance !== undefined) {
+        useAuthStore.getState().updateWalletBalance(payload.walletBalance);
+      }
+      if (payload?.pockets) {
+        useAuthStore.getState().updatePockets(payload.pockets);
+      }
+      if (payload?.statistics) {
+        setStatsFromServer(payload.statistics);
+      }
+      await fetchDashboardData();
+      setStatusMsg(`+${amount} Mala added!`);
+      setTimeout(() => setStatusMsg(''), 3000);
+    } catch (err: any) {
+      setStatusError(err?.response?.data?.message || err?.message || 'Failed to add Mala.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleQuickRemoveMala = async (amount = 1) => {
+    if (actionBusy) return;
+    if (todayTotalMalas <= 0) {
+      setShowRemoveConfirm(false);
+      setStatusError('Count is already 0.');
+      return;
+    }
+    setActionBusy(true);
+    setStatusError('');
+    try {
+      const todayKey = getTodayKey();
+      const res: any = await apiClient.post('/counter/remove-mala', {
+        date: todayKey,
+        malas: amount,
+      });
+      const payload = res?.data ?? res;
+      if (payload?.walletBalance !== undefined) {
+        useAuthStore.getState().updateWalletBalance(payload.walletBalance);
+      }
+      if (payload?.pockets) {
+        useAuthStore.getState().updatePockets(payload.pockets);
+      }
+      if (payload?.statistics) {
+        setStatsFromServer(payload.statistics);
+      }
+      setShowRemoveConfirm(false);
+      await fetchDashboardData();
+      setStatusMsg(`Removed ${amount} Mala.`);
+      setTimeout(() => setStatusMsg(''), 3000);
+    } catch (err: any) {
+      setStatusError(err?.response?.data?.message || err?.message || 'Failed to remove Mala.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSaveEditedToday = async () => {
+    if (actionBusy) return;
+    const parsed = parseInt(editValue, 10);
+    if (isNaN(parsed) || parsed < 0) {
+      setStatusError('Please enter a valid number (0 or more).');
+      return;
+    }
+    setActionBusy(true);
+    setStatusError('');
+    try {
+      const todayKey = getTodayKey();
+      const res: any = await apiClient.post('/counter/set-count', {
+        date: todayKey,
+        totalMalas: parsed,
+        malaType: 'daily_sankalp',
+      });
+      const payload = res?.data ?? res;
+      if (payload?.walletBalance !== undefined) {
+        useAuthStore.getState().updateWalletBalance(payload.walletBalance);
+      }
+      if (payload?.pockets) {
+        useAuthStore.getState().updatePockets(payload.pockets);
+      }
+      if (payload?.statistics) {
+        setStatsFromServer(payload.statistics);
+      }
+      setShowEditModal(false);
+      await fetchDashboardData();
+      setStatusMsg(`Updated to ${parsed} Mala (${(parsed * 108).toLocaleString()} beads).`);
+      setTimeout(() => setStatusMsg(''), 3500);
+    } catch (err: any) {
+      setStatusError(err?.response?.data?.message || err?.message || 'Failed to update count.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
 
   const fetchDashboardData = async () => {
     try {
@@ -91,11 +211,12 @@ export default function HomeDashboard() {
     setRefreshing(false);
   };
 
-  const progressPercent = Math.min(100, Math.round((dailyTotal / targetCount) * 100));
+  const todayTotalBeads = todayTotalMalas * 108;
+  const progressPercent = Math.min(100, Math.round((todayTotalBeads / Math.max(targetCount, 1)) * 100));
 
   // Build the pocket rows from MALA_POCKETS filtered to only those with today's count > 0 OR show all
   const activePockets = MALA_POCKETS.filter((p) => (todayPockets[p.id] ?? 0) > 0);
-  const hasAnySadhana = todayTotalMalas > 0 || dailyTotal > 0;
+  const hasAnySadhana = todayTotalMalas > 0;
 
   const getGreeting = () => {
     const h = new Date().getHours();
@@ -161,10 +282,13 @@ export default function HomeDashboard() {
               </Text>
               <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginTop: 2 }}>
                 <Text style={[styles.sadhanaHeroCount, { color: Colors.primary }]}>
-                  {todayTotalMalas > 0 ? todayTotalMalas : dailyTotal}
+                  {todayTotalMalas}
                 </Text>
                 <Text style={[styles.sadhanaHeroUnit, { color: theme.textSecondary }]}>Mala Completed</Text>
               </View>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textSecondary, marginTop: 2 }}>
+                {todayTotalBeads.toLocaleString()} beads • 1 Mala = 108 beads
+              </Text>
             </View>
             <View style={styles.sadhanaHeroRight}>
               <View style={[styles.sessionsBadge, { backgroundColor: '#FFF3E0' }]}>
@@ -182,6 +306,95 @@ export default function HomeDashboard() {
             </View>
           </View>
 
+          {/* Quick Mala Management Controls */}
+          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+            <TouchableOpacity
+              onPress={() => handleQuickAddMala(1)}
+              disabled={actionBusy}
+              style={{
+                flex: 1,
+                minWidth: 96,
+                backgroundColor: Colors.primary,
+                paddingVertical: 9,
+                paddingHorizontal: 10,
+                borderRadius: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 4,
+              }}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="add-circle-outline" size={16} color="#FFFFFF" />
+              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Add Mala</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                setStatusError('');
+                setShowRemoveConfirm(true);
+              }}
+              disabled={actionBusy || todayTotalMalas <= 0}
+              style={{
+                flex: 1,
+                minWidth: 96,
+                backgroundColor: '#FEF2F2',
+                borderColor: '#FCA5A5',
+                borderWidth: 1,
+                paddingVertical: 9,
+                paddingHorizontal: 10,
+                borderRadius: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 4,
+                opacity: todayTotalMalas <= 0 ? 0.45 : 1,
+              }}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="remove-circle-outline" size={16} color="#DC2626" />
+              <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '800' }}>Remove Mala</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                setStatusError('');
+                setEditValue(String(todayTotalMalas));
+                setShowEditModal(true);
+              }}
+              disabled={actionBusy}
+              style={{
+                flex: 1,
+                minWidth: 90,
+                backgroundColor: '#FFF7ED',
+                borderColor: '#FED7AA',
+                borderWidth: 1,
+                paddingVertical: 9,
+                paddingHorizontal: 10,
+                borderRadius: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 4,
+              }}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="create-outline" size={16} color={Colors.primary} />
+              <Text style={{ color: Colors.primary, fontSize: 12, fontWeight: '800' }}>Edit Count</Text>
+            </TouchableOpacity>
+          </View>
+
+          {statusMsg ? (
+            <View style={{ backgroundColor: '#ECFDF5', borderColor: '#6EE7B7', borderWidth: 1, borderRadius: 10, padding: 8, marginBottom: 10 }}>
+              <Text style={{ color: '#065F46', fontSize: 12, fontWeight: '700', textAlign: 'center' }}>{statusMsg}</Text>
+            </View>
+          ) : null}
+          {statusError ? (
+            <View style={{ backgroundColor: '#FEF2F2', borderColor: '#FCA5A5', borderWidth: 1, borderRadius: 10, padding: 8, marginBottom: 10 }}>
+              <Text style={{ color: '#991B1B', fontSize: 12, fontWeight: '700', textAlign: 'center' }}>{statusError}</Text>
+            </View>
+          ) : null}
+
           {/* Progress Bar */}
           <View style={styles.heroProgressTrack}>
             <View
@@ -196,7 +409,7 @@ export default function HomeDashboard() {
               {progressPercent}% of target
             </Text>
             <Text style={[styles.progressHint, { color: theme.textSecondary }]}>
-              Target: {targetCount} Mala
+              Target: {Math.max(1, Math.round(targetCount / 108))} Mala ({targetCount.toLocaleString()} beads)
             </Text>
           </View>
 
@@ -401,6 +614,86 @@ export default function HomeDashboard() {
           </View>
         )}
       </ScrollView>
+
+      {/* Confirm Remove 1 Mala Modal */}
+      <Modal visible={showRemoveConfirm} transparent animationType="fade">
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+          <View style={{ width: '100%', maxWidth: 360, backgroundColor: theme.surface, borderRadius: 18, padding: 20 }}>
+            <Text style={{ fontSize: 17, fontWeight: '800', color: theme.textPrimary, marginBottom: 8 }}>
+              Remove 1 Mala?
+            </Text>
+            <Text style={{ fontSize: 13, color: theme.textSecondary, marginBottom: 16 }}>
+              Your count will change from {todayTotalMalas} Mala to {Math.max(0, todayTotalMalas - 1)} Mala ({(Math.max(0, todayTotalMalas - 1) * 108).toLocaleString()} beads).
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity
+                onPress={() => setShowRemoveConfirm(false)}
+                style={{ flex: 1, paddingVertical: 11, borderRadius: 10, borderWidth: 1, borderColor: theme.border, alignItems: 'center' }}
+              >
+                <Text style={{ fontWeight: '700', color: theme.textPrimary }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => handleQuickRemoveMala(1)}
+                disabled={actionBusy}
+                style={{ flex: 1, paddingVertical: 11, borderRadius: 10, backgroundColor: '#DC2626', alignItems: 'center' }}
+              >
+                {actionBusy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={{ fontWeight: '800', color: '#FFFFFF' }}>Remove</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Manual Edit Today's Mala Count Modal */}
+      <Modal visible={showEditModal} transparent animationType="fade">
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+          <View style={{ width: '100%', maxWidth: 360, backgroundColor: theme.surface, borderRadius: 18, padding: 20 }}>
+            <Text style={{ fontSize: 17, fontWeight: '800', color: theme.textPrimary, marginBottom: 6 }}>
+              Correct Today's Mala Count
+            </Text>
+            <Text style={{ fontSize: 12, color: theme.textSecondary, marginBottom: 12 }}>
+              Beads recalculate automatically (1 Mala = 108 beads).
+            </Text>
+            <TextInput
+              style={{
+                borderWidth: 1.5,
+                borderColor: Colors.primary,
+                borderRadius: 12,
+                paddingVertical: 10,
+                paddingHorizontal: 14,
+                fontSize: 20,
+                fontWeight: '900',
+                textAlign: 'center',
+                color: theme.textPrimary,
+                backgroundColor: theme.surfaceSubtle,
+              }}
+              keyboardType="number-pad"
+              value={editValue}
+              onChangeText={setEditValue}
+              placeholder="0"
+              placeholderTextColor={theme.textMuted}
+            />
+            <Text style={{ textAlign: 'center', fontSize: 13, fontWeight: '800', color: Colors.primary, marginTop: 8, marginBottom: 16 }}>
+              = {(Math.max(0, parseInt(editValue, 10) || 0) * 108).toLocaleString()} Total Beads
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity
+                onPress={() => setShowEditModal(false)}
+                style={{ flex: 1, paddingVertical: 11, borderRadius: 10, borderWidth: 1, borderColor: theme.border, alignItems: 'center' }}
+              >
+                <Text style={{ fontWeight: '700', color: theme.textPrimary }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleSaveEditedToday}
+                disabled={actionBusy}
+                style={{ flex: 1, paddingVertical: 11, borderRadius: 10, backgroundColor: Colors.primary, alignItems: 'center' }}
+              >
+                {actionBusy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={{ fontWeight: '800', color: '#FFFFFF' }}>Save</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }

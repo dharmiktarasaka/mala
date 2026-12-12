@@ -111,3 +111,53 @@ export class LogDateDto {
   note?: string;
 }
 
+export class RemoveMalaDto {
+  @ApiProperty({ description: 'Date in YYYY-MM-DD format', example: '2026-12-12' })
+  @IsString()
+  date: string;
+
+  @ApiProperty({ description: 'Number of Mala to remove', example: 1, minimum: 1 })
+  @IsInt()
+  @Min(1)
+  malas: number;
+
+  @ApiProperty({
+    required: false,
+    enum: ['divya_mahamala', 'jackpot', 'ram_ram', 'extra', 'bonus', 'daily_sankalp', 'daily_21'],
+    description: 'Optional pocket preference to subtract from first',
+  })
+  @IsString()
+  @IsOptional()
+  malaType?: string;
+
+  @ApiProperty({ required: false, description: 'Optional reason for removal' })
+  @IsString()
+  @IsOptional()
+  note?: string;
+}
+
+export class SetMalaCountDto {
+  @ApiProperty({ description: 'Date in YYYY-MM-DD format', example: '2026-12-12' })
+  @IsString()
+  date: string;
+
+  @ApiProperty({ description: 'Exact corrected total Mala count for the date (0 or more)', example: 21, minimum: 0 })
+  @IsInt()
+  @Min(0)
+  totalMalas: number;
+
+  @ApiProperty({
+    required: false,
+    enum: ['divya_mahamala', 'jackpot', 'ram_ram', 'extra', 'bonus', 'daily_sankalp', 'daily_21'],
+    description: 'Pocket to credit if increasing count',
+  })
+  @IsString()
+  @IsOptional()
+  malaType?: string;
+
+  @ApiProperty({ required: false, description: 'Optional correction note' })
+  @IsString()
+  @IsOptional()
+  note?: string;
+}
+

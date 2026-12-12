@@ -1,10 +1,23 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { RecordSessionDto, LogDateDto } from './dto/counter.dto';
+import { RecordSessionDto, LogDateDto, RemoveMalaDto, SetMalaCountDto } from './dto/counter.dto';
+
+export const STANDARD_BEADS_PER_MALA = 108;
 
 @Injectable()
 export class CounterService {
   constructor(private prisma: PrismaService) {}
+
+  private computeSessionMalas(s: any): number {
+    const validSystems = [21, 56, 108];
+    if (s.beadsPerMala && validSystems.includes(s.beadsPerMala)) {
+      return Math.floor(s.beadCount / s.beadsPerMala) || (s.completedTarget ? 1 : 0);
+    }
+    if (s.beadCount % 108 === 0) return Math.floor(s.beadCount / 108);
+    if (s.beadCount % 56 === 0) return Math.floor(s.beadCount / 56);
+    if (s.beadCount % 21 === 0) return Math.floor(s.beadCount / 21);
+    return Math.floor(s.beadCount / STANDARD_BEADS_PER_MALA) || (s.completedTarget ? 1 : 0);
+  }
 
   async getStatistics(userId: string) {
     let stats = await this.prisma.practiceStatistics.findUnique({
@@ -227,19 +240,7 @@ export class CounterService {
       const monthKey = dateKey.slice(0, 7); // "YYYY-MM"
 
       if (monthKey === targetMonth) {
-        const validSystems = [21, 56, 108];
-        let malas: number;
-        if (s.beadsPerMala && validSystems.includes(s.beadsPerMala)) {
-          malas = Math.floor(s.beadCount / s.beadsPerMala) || (s.completedTarget ? 1 : 0);
-        } else if (s.beadCount % 108 === 0) {
-          malas = Math.floor(s.beadCount / 108);
-        } else if (s.beadCount % 56 === 0) {
-          malas = Math.floor(s.beadCount / 56);
-        } else if (s.beadCount % 21 === 0) {
-          malas = Math.floor(s.beadCount / 21);
-        } else {
-          malas = Math.floor(s.beadCount / 108) || (s.completedTarget ? 1 : 0);
-        }
+        const malas = this.computeSessionMalas(s);
         totalMalasInMonth += malas;
         totalBeadsInMonth += s.beadCount;
 
@@ -317,6 +318,236 @@ export class CounterService {
       soundEnabled: true,
       vibrationEnabled: true,
     });
+  }
+
+  async removeMalaForDate(userId: string, dto: RemoveMalaDto) {
+    if (!dto.malas || dto.malas < 1) {
+      throw new BadRequestException('Please specify at least 1 Mala to remove.');
+    }
+
+    const sessions: any[] = await this.prisma.malaPracticeSession.findMany({
+      where: { userId },
+      orderBy: { startedAt: 'desc' },
+    });
+
+    const dateSessions = sessions.filter((s) => {
+      const sDate = new Date(s.completedAt || s.startedAt);
+      if (isNaN(sDate.getTime())) return false;
+      return sDate.toISOString().slice(0, 10) === dto.date;
+    });
+
+    const currentTotalMalas = dateSessions.reduce(
+      (sum, s) => sum + this.computeSessionMalas(s),
+      0,
+    );
+
+    if (currentTotalMalas <= 0) {
+      throw new BadRequestException('Cannot remove Mala: count is already 0.');
+    }
+
+    let remainingToRemove = Math.min(dto.malas, currentTotalMalas);
+    const actualRemoved = remainingToRemove;
+    let removedBeads = 0;
+
+    // Prioritize matching malaType if specified, otherwise latest sessions first
+    const orderedSessions = dto.malaType
+      ? [
+          ...dateSessions.filter((s) => (s.malaType || 'daily_sankalp') === dto.malaType),
+          ...dateSessions.filter((s) => (s.malaType || 'daily_sankalp') !== dto.malaType),
+        ]
+      : dateSessions;
+
+    const pocketDebits: Record<string, number> = {};
+
+    for (const s of orderedSessions) {
+      if (remainingToRemove <= 0) break;
+      const sessionMalas = this.computeSessionMalas(s);
+      if (sessionMalas <= 0) continue;
+
+      const pkt = s.malaType || 'daily_sankalp';
+      const perMala =
+        s.beadsPerMala && [21, 56, 108].includes(s.beadsPerMala)
+          ? s.beadsPerMala
+          : s.beadCount % 108 === 0
+          ? 108
+          : s.beadCount % 56 === 0
+          ? 56
+          : s.beadCount % 21 === 0
+          ? 21
+          : STANDARD_BEADS_PER_MALA;
+
+      if (sessionMalas <= remainingToRemove) {
+        // Delete entire session
+        await (this.prisma.malaPracticeSession as any).delete({ where: { id: s.id } });
+        remainingToRemove -= sessionMalas;
+        removedBeads += s.beadCount;
+        pocketDebits[pkt] = (pocketDebits[pkt] || 0) + sessionMalas;
+      } else {
+        // Partially reduce session
+        const newSessionMalas = sessionMalas - remainingToRemove;
+        const newBeadCount = newSessionMalas * perMala;
+        const diffBeads = Math.max(0, s.beadCount - newBeadCount);
+        await (this.prisma.malaPracticeSession as any).update({
+          where: { id: s.id },
+          data: {
+            beadCount: newBeadCount,
+            targetCount: newBeadCount,
+          },
+        });
+        removedBeads += diffBeads;
+        pocketDebits[pkt] = (pocketDebits[pkt] || 0) + remainingToRemove;
+        remainingToRemove = 0;
+      }
+    }
+
+    // Safely debit wallet (never below 0)
+    let walletResult: any = null;
+    try {
+      const currentWallet: any = await this.prisma.wallet.findUnique({ where: { userId } });
+      if (currentWallet) {
+        const newBalance = Math.max(0, (currentWallet.balance || 0) - actualRemoved);
+        const newTotalEarned = Math.max(0, (currentWallet.totalEarned || 0) - actualRemoved);
+        const newPockets = { ...(currentWallet.pockets || {}) };
+        for (const [pkt, amt] of Object.entries(pocketDebits)) {
+          newPockets[pkt] = Math.max(0, (newPockets[pkt] || 0) - amt);
+        }
+        walletResult = await (this.prisma.wallet.update as any)({
+          where: { userId },
+          data: {
+            balance: newBalance,
+            totalEarned: newTotalEarned,
+            pockets: newPockets,
+          },
+        });
+      }
+    } catch {}
+
+    // Safely update practice statistics (never below 0)
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const isToday = dto.date === todayKey;
+    let statsResult: any = null;
+    try {
+      const existingStats = await this.prisma.practiceStatistics.findUnique({ where: { userId } });
+      if (existingStats) {
+        const newDaily = isToday
+          ? Math.max(0, (existingStats.currentDailyCount || 0) - removedBeads)
+          : existingStats.currentDailyCount || 0;
+        const newLifetime = Math.max(0, (existingStats.lifetimeCount || 0) - removedBeads);
+        statsResult = await this.prisma.practiceStatistics.upsert({
+          where: { userId },
+          create: {
+            userId,
+            currentDailyCount: newDaily,
+            lifetimeCount: newLifetime,
+            currentStreakDays: existingStats.currentStreakDays || 0,
+            longestStreakDays: existingStats.longestStreakDays || 0,
+            totalSessions: Math.max(0, existingStats.totalSessions || 0),
+          },
+          update: {
+            currentDailyCount: newDaily,
+            lifetimeCount: newLifetime,
+            currentStreakDays: existingStats.currentStreakDays || 0,
+            longestStreakDays: existingStats.longestStreakDays || 0,
+          },
+        });
+      }
+    } catch {}
+
+    const newTotalMalas = Math.max(0, currentTotalMalas - actualRemoved);
+    return {
+      date: dto.date,
+      removedMalas: actualRemoved,
+      totalMalas: newTotalMalas,
+      totalBeads: newTotalMalas * STANDARD_BEADS_PER_MALA,
+      walletBalance: walletResult?.balance,
+      pockets: walletResult?.pockets,
+      statistics: statsResult
+        ? {
+            dailyCount: statsResult.currentDailyCount,
+            lifetimeCount: statsResult.lifetimeCount,
+            currentStreakDays: statsResult.currentStreakDays,
+            longestStreakDays: statsResult.longestStreakDays,
+          }
+        : undefined,
+    };
+  }
+
+  async setMalaCountForDate(userId: string, dto: SetMalaCountDto) {
+    if (typeof dto.totalMalas !== 'number' || isNaN(dto.totalMalas) || dto.totalMalas < 0) {
+      throw new BadRequestException('Corrected Mala count must be 0 or greater.');
+    }
+
+    const targetMalas = Math.floor(dto.totalMalas);
+    const sessions: any[] = await this.prisma.malaPracticeSession.findMany({
+      where: { userId },
+      orderBy: { startedAt: 'desc' },
+    });
+
+    const dateSessions = sessions.filter((s) => {
+      const sDate = new Date(s.completedAt || s.startedAt);
+      if (isNaN(sDate.getTime())) return false;
+      return sDate.toISOString().slice(0, 10) === dto.date;
+    });
+
+    const currentTotalMalas = dateSessions.reduce(
+      (sum, s) => sum + this.computeSessionMalas(s),
+      0,
+    );
+    const diff = targetMalas - currentTotalMalas;
+
+    if (diff === 0) {
+      const wallet = await this.prisma.wallet.findUnique({ where: { userId } });
+      const stats = await this.getStatistics(userId);
+      return {
+        date: dto.date,
+        previousMalas: currentTotalMalas,
+        totalMalas: targetMalas,
+        totalBeads: targetMalas * STANDARD_BEADS_PER_MALA,
+        diff: 0,
+        walletBalance: wallet?.balance,
+        pockets: (wallet as any)?.pockets,
+        statistics: stats,
+      };
+    }
+
+    if (diff > 0) {
+      const addRes = await this.logMalaForDate(userId, {
+        date: dto.date,
+        malas: diff,
+        beads: diff * STANDARD_BEADS_PER_MALA,
+        beadsPerMala: STANDARD_BEADS_PER_MALA,
+        malaType: dto.malaType || 'daily_sankalp',
+        note: dto.note || 'Manual count adjustment',
+      });
+      return {
+        date: dto.date,
+        previousMalas: currentTotalMalas,
+        totalMalas: targetMalas,
+        totalBeads: targetMalas * STANDARD_BEADS_PER_MALA,
+        diff,
+        walletBalance: addRes?.walletBalance,
+        pockets: addRes?.pockets,
+        statistics: addRes?.statistics,
+      };
+    } else {
+      const removeRes = await this.removeMalaForDate(userId, {
+        date: dto.date,
+        malas: Math.abs(diff),
+        malaType: dto.malaType,
+        note: dto.note || 'Manual count adjustment',
+      });
+      return {
+        date: dto.date,
+        previousMalas: currentTotalMalas,
+        totalMalas: removeRes.totalMalas,
+        totalBeads: removeRes.totalBeads,
+        diff,
+        walletBalance: removeRes.walletBalance,
+        pockets: removeRes.pockets,
+        statistics: removeRes.statistics,
+      };
+    }
   }
 
   private async evaluatePracticeAchievements(

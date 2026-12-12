@@ -79,6 +79,18 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
   const [logError, setLogError] = useState('');
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
 
+  // Remove Mala modal state
+  const [showRemoveModal, setShowRemoveModal] = useState(false);
+  const [removeAmount, setRemoveAmount] = useState('1');
+  const [removeError, setRemoveError] = useState('');
+  const [removing, setRemoving] = useState(false);
+
+  // Manual Edit / Correct Count modal state
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [editCountValue, setEditCountValue] = useState('0');
+  const [editError, setEditError] = useState('');
+  const [editing, setEditing] = useState(false);
+
   const monthParam = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
 
   const fetchCalendar = useCallback(async () => {
@@ -147,6 +159,7 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
   const malaPresets = [1, 2, 5, 11, 21, 51, 108];
 
   const handleSaveLogForDate = async () => {
+    if (submittingLog) return;
     setLogError('');
     const parsedMalas = parseInt(logMalaAmount, 10);
     if (isNaN(parsedMalas) || parsedMalas <= 0) {
@@ -200,6 +213,91 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
       }
     } finally {
       setSubmittingLog(false);
+    }
+  };
+
+  const handleConfirmRemoveMala = async () => {
+    if (removing) return;
+    setRemoveError('');
+    const currentTotal = selectedDayData?.totalMalas || 0;
+    if (currentTotal <= 0) {
+      setRemoveError('Count is already 0. Nothing to remove.');
+      return;
+    }
+    const parsedRemove = parseInt(removeAmount, 10);
+    if (isNaN(parsedRemove) || parsedRemove <= 0) {
+      setRemoveError('Please enter at least 1 Mala to remove.');
+      return;
+    }
+
+    setRemoving(true);
+    try {
+      const res: any = await apiClient.post('/counter/remove-mala', {
+        date: selectedDate,
+        malas: parsedRemove,
+      });
+      const payload = res?.data ?? res;
+      if (payload?.walletBalance !== undefined) {
+        updateWalletBalance(payload.walletBalance);
+      }
+      if (payload?.pockets) {
+        updatePockets(payload.pockets);
+      }
+      if (payload?.statistics) {
+        setStatsFromServer(payload.statistics);
+      }
+      await fetchCalendar();
+      setShowRemoveModal(false);
+      setRemoveAmount('1');
+      const newTotal = payload?.totalMalas ?? Math.max(0, currentTotal - parsedRemove);
+      const msg = `Removed ${payload?.removedMalas ?? parsedRemove} Mala. New total: ${newTotal} Mala (${(newTotal * 108).toLocaleString()} beads).`;
+      setSaveSuccessMsg(msg);
+      setTimeout(() => setSaveSuccessMsg(''), 4500);
+    } catch (err: any) {
+      const errMsg = err?.response?.data?.message || err?.message || 'Failed to remove Mala.';
+      setRemoveError(Array.isArray(errMsg) ? errMsg.join(', ') : String(errMsg));
+    } finally {
+      setRemoving(false);
+    }
+  };
+
+  const handleSaveCorrectedCount = async () => {
+    if (editing) return;
+    setEditError('');
+    const parsedTarget = parseInt(editCountValue, 10);
+    if (isNaN(parsedTarget) || parsedTarget < 0) {
+      setEditError('Please enter a valid Mala count (0 or more).');
+      return;
+    }
+
+    setEditing(true);
+    try {
+      const res: any = await apiClient.post('/counter/set-count', {
+        date: selectedDate,
+        totalMalas: parsedTarget,
+        malaType: logPocket,
+      });
+      const payload = res?.data ?? res;
+      if (payload?.walletBalance !== undefined) {
+        updateWalletBalance(payload.walletBalance);
+      }
+      if (payload?.pockets) {
+        updatePockets(payload.pockets);
+      }
+      if (payload?.statistics) {
+        setStatsFromServer(payload.statistics);
+      }
+      await fetchCalendar();
+      setShowEditModal(false);
+      const finalMalas = payload?.totalMalas ?? parsedTarget;
+      const msg = `Count updated to ${finalMalas} Mala (${(finalMalas * 108).toLocaleString()} beads).`;
+      setSaveSuccessMsg(msg);
+      setTimeout(() => setSaveSuccessMsg(''), 4500);
+    } catch (err: any) {
+      const errMsg = err?.response?.data?.message || err?.message || 'Failed to update Mala count.';
+      setEditError(Array.isArray(errMsg) ? errMsg.join(', ') : String(errMsg));
+    } finally {
+      setEditing(false);
     }
   };
 
@@ -444,13 +542,93 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
                 <Text style={{ fontSize: 24 }}>📿</Text>
                 <View>
                   <Text style={styles.dayTotalTitle}>
-                    {selectedDayData.totalMalas} Mala Counted
+                    {selectedDayData.totalMalas} Mala Completed
                   </Text>
                   <Text style={styles.dayTotalSub}>
-                    {selectedDayData.totalBeads} beads completed in {selectedDayData.sessionsCount} session(s)
+                    {(selectedDayData.totalMalas * 108).toLocaleString()} beads completed (1 Mala = 108 beads)
                   </Text>
                 </View>
               </View>
+            </View>
+
+            {/* Quick Mala Management Controls */}
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, marginBottom: 6, flexWrap: 'wrap' }}>
+              <TouchableOpacity
+                onPress={() => {
+                  setLogError('');
+                  setShowLogModal(true);
+                }}
+                style={{
+                  flex: 1,
+                  minWidth: 100,
+                  backgroundColor: Colors.primary,
+                  paddingVertical: 9,
+                  paddingHorizontal: 10,
+                  borderRadius: 10,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                }}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="add-circle-outline" size={16} color="#FFFFFF" />
+                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Add Mala</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  setRemoveError('');
+                  setRemoveAmount('1');
+                  setShowRemoveModal(true);
+                }}
+                disabled={selectedDayData.totalMalas <= 0}
+                style={{
+                  flex: 1,
+                  minWidth: 100,
+                  backgroundColor: '#FEF2F2',
+                  borderColor: '#FCA5A5',
+                  borderWidth: 1,
+                  paddingVertical: 9,
+                  paddingHorizontal: 10,
+                  borderRadius: 10,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                  opacity: selectedDayData.totalMalas <= 0 ? 0.45 : 1,
+                }}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="remove-circle-outline" size={16} color="#DC2626" />
+                <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '800' }}>Remove Mala</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  setEditError('');
+                  setEditCountValue(String(selectedDayData.totalMalas || 0));
+                  setShowEditModal(true);
+                }}
+                style={{
+                  flex: 1,
+                  minWidth: 95,
+                  backgroundColor: '#FFF7ED',
+                  borderColor: '#FED7AA',
+                  borderWidth: 1,
+                  paddingVertical: 9,
+                  paddingHorizontal: 10,
+                  borderRadius: 10,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                }}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="create-outline" size={16} color={Colors.primary} />
+                <Text style={{ color: Colors.primary, fontSize: 12, fontWeight: '800' }}>Edit Count</Text>
+              </TouchableOpacity>
             </View>
 
             {/* 6 Sacred Pockets Breakdown on this date */}
@@ -748,6 +926,215 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
                 )}
               </TouchableOpacity>
             </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ----------------- REMOVE MALA CONFIRMATION MODAL ----------------- */}
+      <Modal visible={showRemoveModal} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { backgroundColor: theme.surface, maxWidth: 380 }]}>
+            <View style={styles.modalHeader}>
+              <View style={styles.modalHeaderTitleBox}>
+                <Ionicons name="warning-outline" size={22} color="#DC2626" />
+                <View>
+                  <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>
+                    Remove Mala
+                  </Text>
+                  <Text style={[styles.modalSub, { color: theme.textSecondary }]}>
+                    {formatDisplayDate(selectedDate)}
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity onPress={() => setShowRemoveModal(false)} style={styles.modalCloseBtn}>
+                <Ionicons name="close" size={22} color={theme.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ padding: 16 }}>
+              <Text style={{ fontSize: 13, color: theme.textSecondary, marginBottom: 10 }}>
+                Current total: <Text style={{ fontWeight: '800', color: theme.textPrimary }}>{selectedDayData?.totalMalas || 0} Mala</Text> ({((selectedDayData?.totalMalas || 0) * 108).toLocaleString()} beads). How many Mala would you like to remove?
+              </Text>
+
+              <View style={[styles.inputBox, { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' }]}>
+                <TouchableOpacity
+                  onPress={() => {
+                    const cur = parseInt(removeAmount, 10) || 1;
+                    if (cur > 1) setRemoveAmount(String(cur - 1));
+                  }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 4 }}
+                >
+                  <Ionicons name="remove-circle-outline" size={24} color="#DC2626" />
+                </TouchableOpacity>
+                <TextInput
+                  style={[styles.textInput, { color: '#991B1B', textAlign: 'center', fontSize: 18, fontWeight: '800' }]}
+                  keyboardType="number-pad"
+                  value={removeAmount}
+                  onChangeText={setRemoveAmount}
+                  placeholder="1"
+                  placeholderTextColor="#EF4444"
+                />
+                <TouchableOpacity
+                  onPress={() => {
+                    const max = selectedDayData?.totalMalas || 0;
+                    const cur = parseInt(removeAmount, 10) || 0;
+                    if (cur < max) setRemoveAmount(String(cur + 1));
+                  }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 4 }}
+                >
+                  <Ionicons name="add-circle-outline" size={24} color="#DC2626" />
+                </TouchableOpacity>
+              </View>
+
+              <Text style={{ fontSize: 12, color: theme.textSecondary, marginTop: 8, textAlign: 'center' }}>
+                New total after removal:{' '}
+                <Text style={{ fontWeight: '800', color: '#DC2626' }}>
+                  {Math.max(0, (selectedDayData?.totalMalas || 0) - (parseInt(removeAmount, 10) || 0))} Mala (
+                  {(Math.max(0, (selectedDayData?.totalMalas || 0) - (parseInt(removeAmount, 10) || 0)) * 108).toLocaleString()} beads)
+                </Text>
+              </Text>
+
+              {removeError ? (
+                <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '600', marginTop: 10, textAlign: 'center' }}>
+                  {removeError}
+                </Text>
+              ) : null}
+
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+                <TouchableOpacity
+                  onPress={() => setShowRemoveModal(false)}
+                  style={{
+                    flex: 1,
+                    paddingVertical: 12,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: theme.border,
+                    alignItems: 'center',
+                  }}
+                >
+                  <Text style={{ color: theme.textPrimary, fontWeight: '700' }}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={handleConfirmRemoveMala}
+                  disabled={removing}
+                  style={{
+                    flex: 1,
+                    paddingVertical: 12,
+                    borderRadius: 12,
+                    backgroundColor: '#DC2626',
+                    alignItems: 'center',
+                  }}
+                >
+                  {removing ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>Confirm Remove</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ----------------- EDIT / CORRECT COUNT MODAL ----------------- */}
+      <Modal visible={showEditModal} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { backgroundColor: theme.surface, maxWidth: 380 }]}>
+            <View style={styles.modalHeader}>
+              <View style={styles.modalHeaderTitleBox}>
+                <Ionicons name="create-outline" size={22} color={Colors.primary} />
+                <View>
+                  <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>
+                    Correct Mala Count
+                  </Text>
+                  <Text style={[styles.modalSub, { color: Colors.primary }]}>
+                    {formatDisplayDate(selectedDate)}
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity onPress={() => setShowEditModal(false)} style={styles.modalCloseBtn}>
+                <Ionicons name="close" size={22} color={theme.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ padding: 16 }}>
+              <Text style={{ fontSize: 13, color: theme.textSecondary, marginBottom: 10 }}>
+                Enter the exact corrected total Mala count for this date. Beads will recalculate automatically (1 Mala = 108 beads).
+              </Text>
+
+              <View style={[styles.inputBox, { borderColor: Colors.primary, backgroundColor: theme.surfaceSubtle }]}>
+                <TouchableOpacity
+                  onPress={() => {
+                    const cur = parseInt(editCountValue, 10) || 0;
+                    if (cur > 0) setEditCountValue(String(cur - 1));
+                  }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 4 }}
+                >
+                  <Ionicons name="remove-circle-outline" size={24} color={Colors.primary} />
+                </TouchableOpacity>
+                <TextInput
+                  style={[styles.textInput, { color: theme.textPrimary, textAlign: 'center', fontSize: 20, fontWeight: '900' }]}
+                  keyboardType="number-pad"
+                  value={editCountValue}
+                  onChangeText={setEditCountValue}
+                  placeholder="0"
+                  placeholderTextColor={theme.textMuted}
+                />
+                <TouchableOpacity
+                  onPress={() => {
+                    const cur = parseInt(editCountValue, 10) || 0;
+                    setEditCountValue(String(cur + 1));
+                  }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 4 }}
+                >
+                  <Ionicons name="add-circle-outline" size={24} color={Colors.primary} />
+                </TouchableOpacity>
+              </View>
+
+              <Text style={{ fontSize: 13, color: Colors.primary, fontWeight: '800', marginTop: 10, textAlign: 'center' }}>
+                = {((Math.max(0, parseInt(editCountValue, 10) || 0)) * 108).toLocaleString()} Total Beads
+              </Text>
+
+              {editError ? (
+                <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '600', marginTop: 10, textAlign: 'center' }}>
+                  {editError}
+                </Text>
+              ) : null}
+
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+                <TouchableOpacity
+                  onPress={() => setShowEditModal(false)}
+                  style={{
+                    flex: 1,
+                    paddingVertical: 12,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: theme.border,
+                    alignItems: 'center',
+                  }}
+                >
+                  <Text style={{ color: theme.textPrimary, fontWeight: '700' }}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={handleSaveCorrectedCount}
+                  disabled={editing}
+                  style={{
+                    flex: 1,
+                    paddingVertical: 12,
+                    borderRadius: 12,
+                    backgroundColor: Colors.primary,
+                    alignItems: 'center',
+                  }}
+                >
+                  {editing ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>Save Correction</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
           </View>
         </View>
       </Modal>
