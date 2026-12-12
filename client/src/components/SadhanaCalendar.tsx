@@ -101,6 +101,13 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
   const [sessSaving, setSessSaving] = useState(false);
   const [showSessDeleteConfirm, setShowSessDeleteConfirm] = useState(false);
 
+  // Day Card View / Edit Mode toggle & inline editing state
+  const [dayMode, setDayMode] = useState<'view' | 'edit'>('view');
+  const [inlineDrafts, setInlineDrafts] = useState<Record<string, string>>({});
+  const [inlineSavingId, setInlineSavingId] = useState<string | null>(null);
+  const [inlineDeleteId, setInlineDeleteId] = useState<string | null>(null);
+  const [inlineError, setInlineError] = useState('');
+
   const monthParam = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
 
   const fetchCalendar = useCallback(async () => {
@@ -334,6 +341,93 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
     setShowSessDeleteConfirm(false);
   };
 
+  const getSessionMeta = (sess: any) => {
+    const perMala =
+      sess.beadsPerMala && [21, 56, 108].includes(sess.beadsPerMala)
+        ? sess.beadsPerMala
+        : sess.beadCount % 108 === 0
+        ? 108
+        : sess.beadCount % 56 === 0
+        ? 56
+        : sess.beadCount % 21 === 0
+        ? 21
+        : 108;
+    const malas = sess.malas ?? (Math.floor(sess.beadCount / perMala) || 1);
+    return { perMala, malas };
+  };
+
+  const handleToggleDayMode = (nextMode: 'view' | 'edit') => {
+    setInlineError('');
+    setInlineDeleteId(null);
+    if (nextMode === 'edit' && selectedDayData?.sessions) {
+      const drafts: Record<string, string> = {};
+      for (const s of selectedDayData.sessions) {
+        drafts[s.id] = String(getSessionMeta(s).malas);
+      }
+      setInlineDrafts(drafts);
+    }
+    setDayMode(nextMode);
+  };
+
+  const handleInlineSaveSession = async (sess: any) => {
+    if (inlineSavingId) return;
+    setInlineError('');
+    const { perMala } = getSessionMeta(sess);
+    const rawVal = inlineDrafts[sess.id] ?? '';
+    const parsedMalas = parseInt(rawVal, 10);
+    if (isNaN(parsedMalas) || parsedMalas < 0) {
+      setInlineError('Please enter a valid Mala number (0 or more).');
+      return;
+    }
+
+    setInlineSavingId(sess.id);
+    try {
+      const res: any = await apiClient.patch(`/counter/session/${sess.id}`, {
+        malas: parsedMalas,
+        malaType: sess.malaType,
+        beadsPerMala: perMala,
+      });
+      const payload = res?.data ?? res;
+      if (payload?.walletBalance !== undefined) updateWalletBalance(payload.walletBalance);
+      if (payload?.pockets) updatePockets(payload.pockets);
+      if (payload?.statistics) setStatsFromServer(payload.statistics);
+      await fetchCalendar();
+      const msg =
+        parsedMalas === 0
+          ? 'Mala entry removed.'
+          : `Saved ${parsedMalas} Mala (${(parsedMalas * perMala).toLocaleString()} beads)!`;
+      setSaveSuccessMsg(msg);
+      setTimeout(() => setSaveSuccessMsg(''), 3500);
+    } catch (err: any) {
+      const errMsg = err?.response?.data?.message || err?.message || 'Failed to save change.';
+      setInlineError(Array.isArray(errMsg) ? errMsg.join(', ') : String(errMsg));
+    } finally {
+      setInlineSavingId(null);
+    }
+  };
+
+  const handleInlineDeleteSession = async (sess: any) => {
+    if (inlineSavingId) return;
+    setInlineError('');
+    setInlineSavingId(sess.id);
+    try {
+      const res: any = await apiClient.delete(`/counter/session/${sess.id}`);
+      const payload = res?.data ?? res;
+      if (payload?.walletBalance !== undefined) updateWalletBalance(payload.walletBalance);
+      if (payload?.pockets) updatePockets(payload.pockets);
+      if (payload?.statistics) setStatsFromServer(payload.statistics);
+      await fetchCalendar();
+      setInlineDeleteId(null);
+      setSaveSuccessMsg('Mala entry deleted.');
+      setTimeout(() => setSaveSuccessMsg(''), 3500);
+    } catch (err: any) {
+      const errMsg = err?.response?.data?.message || err?.message || 'Failed to delete entry.';
+      setInlineError(Array.isArray(errMsg) ? errMsg.join(', ') : String(errMsg));
+    } finally {
+      setInlineSavingId(null);
+    }
+  };
+
   const handleSaveSessionEdit = async () => {
     if (!selectedSession || sessSaving) return;
     setSessEditError('');
@@ -547,7 +641,12 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
               return (
                 <TouchableOpacity
                   key={`day-${dayNum}`}
-                  onPress={() => setSelectedDateState(dateKey)}
+                  onPress={() => {
+                    setSelectedDateState(dateKey);
+                    setDayMode('view');
+                    setInlineDeleteId(null);
+                    setInlineError('');
+                  }}
                   activeOpacity={0.7}
                   style={[
                     styles.dayCell,
@@ -605,18 +704,99 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
             </Text>
           </View>
 
-          {/* Quick Log button */}
-          <TouchableOpacity
-            onPress={() => {
-              setLogError('');
-              setShowLogModal(true);
-            }}
-            style={styles.addMalaDateBtn}
-            activeOpacity={0.85}
-          >
-            <Ionicons name="add-circle" size={18} color="#FFFFFF" />
-            <Text style={styles.addMalaDateBtnText}>Log Mala</Text>
-          </TouchableOpacity>
+          {/* Right controls: View / Edit Mode Toggle + Log Mala */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {selectedDayData && selectedDayData.totalMalas > 0 && (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  backgroundColor: mode === 'dark' ? '#2A2A2A' : '#F3F4F6',
+                  borderRadius: 12,
+                  padding: 3,
+                  borderWidth: 1,
+                  borderColor: theme.border,
+                }}
+              >
+                <TouchableOpacity
+                  onPress={() => handleToggleDayMode('view')}
+                  activeOpacity={0.85}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    paddingVertical: 6,
+                    paddingHorizontal: 11,
+                    borderRadius: 9,
+                    backgroundColor: dayMode === 'view' ? theme.surface : 'transparent',
+                    shadowColor: dayMode === 'view' ? '#000' : 'transparent',
+                    shadowOpacity: dayMode === 'view' ? 0.08 : 0,
+                    shadowRadius: 3,
+                    elevation: dayMode === 'view' ? 2 : 0,
+                  }}
+                >
+                  <Ionicons
+                    name="eye-outline"
+                    size={14}
+                    color={dayMode === 'view' ? theme.textPrimary : theme.textSecondary}
+                  />
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '800',
+                      color: dayMode === 'view' ? theme.textPrimary : theme.textSecondary,
+                    }}
+                  >
+                    View
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => handleToggleDayMode('edit')}
+                  activeOpacity={0.85}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    paddingVertical: 6,
+                    paddingHorizontal: 11,
+                    borderRadius: 9,
+                    backgroundColor: dayMode === 'edit' ? Colors.primary : 'transparent',
+                    shadowColor: dayMode === 'edit' ? Colors.primary : 'transparent',
+                    shadowOpacity: dayMode === 'edit' ? 0.25 : 0,
+                    shadowRadius: 4,
+                    elevation: dayMode === 'edit' ? 2 : 0,
+                  }}
+                >
+                  <Ionicons
+                    name="create-outline"
+                    size={14}
+                    color={dayMode === 'edit' ? '#FFFFFF' : theme.textSecondary}
+                  />
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '800',
+                      color: dayMode === 'edit' ? '#FFFFFF' : theme.textSecondary,
+                    }}
+                  >
+                    Edit
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            <TouchableOpacity
+              onPress={() => {
+                setLogError('');
+                setShowLogModal(true);
+              }}
+              style={styles.addMalaDateBtn}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="add-circle" size={18} color="#FFFFFF" />
+              <Text style={styles.addMalaDateBtnText}>Log Mala</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {saveSuccessMsg ? (
@@ -763,52 +943,265 @@ export const SadhanaCalendar: React.FC<SadhanaCalendarProps> = ({
             </View>
 
             {/* Sessions Timeline on this date */}
-            <Text style={[styles.timelineTitle, { color: theme.textSecondary }]}>
-              Recorded Japa Sessions (tap any row to edit):
-            </Text>
-            {selectedDayData.sessions.map((sess, idx) => (
-              <TouchableOpacity
-                key={sess.id || idx}
-                onPress={() => openSessionEditor(sess)}
-                activeOpacity={0.75}
-                style={[styles.sessionRow, { borderColor: theme.border }]}
-              >
-                <View style={styles.sessionTimeBadge}>
-                  <Ionicons name="time-outline" size={14} color="#6B7280" />
-                  <Text style={styles.sessionTimeText}>{sess.time || 'Completed'}</Text>
-                </View>
-                <View style={{ flex: 1, marginHorizontal: 8 }}>
-                  <Text style={[styles.sessionBeadsText, { color: theme.textPrimary }]}>
-                    {sess.beadCount} beads ({(sess as any).malas ?? (sess.beadCount % 108 === 0 ? Math.floor(sess.beadCount / 108) : sess.beadCount % 56 === 0 ? Math.floor(sess.beadCount / 56) : sess.beadCount % 21 === 0 ? Math.floor(sess.beadCount / 21) : Math.floor(sess.beadCount / 108) || 1)} Mala)
-                  </Text>
-                  {sess.note && (
-                    <Text style={[styles.sessionNoteText, { color: Colors.accentGoldDark }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, marginBottom: 6 }}>
+              <Text style={[styles.timelineTitle, { color: theme.textSecondary, marginTop: 0, marginBottom: 0 }]}>
+                {dayMode === 'edit' ? 'Edit Each Mala Entry:' : 'Recorded Japa Sessions:'}
+              </Text>
+              {dayMode === 'edit' && (
+                <Text style={{ fontSize: 11, color: Colors.primary, fontWeight: '700' }}>
+                  Edit & tap Save
+                </Text>
+              )}
+            </View>
+
+            {inlineError ? (
+              <View style={{ backgroundColor: '#FEF2F2', borderColor: '#FCA5A5', borderWidth: 1, borderRadius: 10, padding: 8, marginBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Ionicons name="alert-circle" size={16} color="#DC2626" />
+                <Text style={{ color: '#991B1B', fontSize: 12, fontWeight: '600', flex: 1 }}>{inlineError}</Text>
+              </View>
+            ) : null}
+
+            {selectedDayData.sessions.map((sess, idx) => {
+              const { perMala, malas } = getSessionMeta(sess);
+              const pktObj = MALA_POCKETS.find((p) => p.id === sess.malaType);
+              const draftStr = inlineDrafts[sess.id] ?? String(malas);
+              const draftNum = Math.max(0, parseInt(draftStr, 10) || 0);
+              const isRowSaving = inlineSavingId === sess.id;
+              const isConfirmingDelete = inlineDeleteId === sess.id;
+
+              if (dayMode === 'view') {
+                return (
+                  <View
+                    key={sess.id || idx}
+                    style={[
+                      styles.sessionRow,
+                      {
+                        borderColor: theme.border,
+                        backgroundColor: mode === 'dark' ? '#1F1F1F' : '#FFFFFF',
+                        borderRadius: 12,
+                        paddingHorizontal: 12,
+                        paddingVertical: 10,
+                        marginBottom: 8,
+                        borderWidth: 1,
+                        flexWrap: 'wrap',
+                        gap: 6,
+                      },
+                    ]}
+                  >
+                    <View style={styles.sessionTimeBadge}>
+                      <Ionicons name="time-outline" size={13} color="#6B7280" />
+                      <Text style={styles.sessionTimeText}>{sess.time || 'Completed'}</Text>
+                    </View>
+                    <View style={{ flex: 1, minWidth: 120, marginHorizontal: 6 }}>
+                      <Text style={[styles.sessionBeadsText, { color: theme.textPrimary }]}>
+                        {sess.beadCount.toLocaleString()} beads{' '}
+                        <Text style={{ color: Colors.primary, fontWeight: '800' }}>({malas} Mala)</Text>
+                      </Text>
+                      {sess.note ? (
+                        <Text style={[styles.sessionNoteText, { color: Colors.accentGoldDark }]}>
+                          "{sess.note}"
+                        </Text>
+                      ) : null}
+                    </View>
+                    <View
+                      style={[
+                        styles.sessionPocketTag,
+                        {
+                          backgroundColor: pktObj?.bgLight || '#FFF7ED',
+                          borderColor: pktObj?.borderColor || '#FED7AA',
+                          borderWidth: 1,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 4,
+                        },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 12 }}>{pktObj?.symbol || '📿'}</Text>
+                      <Text style={[styles.sessionPocketTagText, { color: pktObj?.color || Colors.primary }]}>
+                        {pktObj?.title || sess.malaType.replace('_', ' ')}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              }
+
+              // EDIT MODE: Responsive inline editor card for each Mala session
+              return (
+                <View
+                  key={sess.id || idx}
+                  style={{
+                    backgroundColor: mode === 'dark' ? '#24201C' : '#FFFBF5',
+                    borderColor: '#FDBA74',
+                    borderWidth: 1.5,
+                    borderRadius: 14,
+                    padding: 12,
+                    marginBottom: 10,
+                    gap: 10,
+                  }}
+                >
+                  {/* Top Info Row */}
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={{ fontSize: 14 }}>{pktObj?.symbol || '📿'}</Text>
+                      <Text style={{ fontSize: 13, fontWeight: '800', color: pktObj?.color || theme.textPrimary }}>
+                        {pktObj?.title || sess.malaType.replace('_', ' ')}
+                      </Text>
+                      <Text style={{ fontSize: 11, color: theme.textSecondary }}>
+                        • {sess.time || 'Completed'}
+                      </Text>
+                    </View>
+                    <View style={{ backgroundColor: '#FFEDD5', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 }}>
+                      <Text style={{ fontSize: 11, fontWeight: '800', color: '#C2410C' }}>
+                        = {(draftNum * perMala).toLocaleString()} beads ({perMala}b/Mala)
+                      </Text>
+                    </View>
+                  </View>
+
+                  {sess.note ? (
+                    <Text style={{ fontSize: 11, fontStyle: 'italic', color: Colors.accentGoldDark }}>
                       "{sess.note}"
                     </Text>
+                  ) : null}
+
+                  {/* Controls Row (wraps cleanly on mobile) */}
+                  {!isConfirmingDelete ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      {/* Stepper & Input */}
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          backgroundColor: theme.surface,
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          borderColor: Colors.primary,
+                          paddingHorizontal: 4,
+                          paddingVertical: 2,
+                        }}
+                      >
+                        <TouchableOpacity
+                          onPress={() => {
+                            const next = Math.max(0, draftNum - 1);
+                            setInlineDrafts((prev) => ({ ...prev, [sess.id]: String(next) }));
+                          }}
+                          disabled={isRowSaving}
+                          style={{ padding: 6 }}
+                        >
+                          <Ionicons name="remove-circle" size={22} color={Colors.primary} />
+                        </TouchableOpacity>
+                        <TextInput
+                          style={{
+                            width: 58,
+                            textAlign: 'center',
+                            fontSize: 16,
+                            fontWeight: '900',
+                            color: theme.textPrimary,
+                            paddingVertical: 4,
+                          }}
+                          keyboardType="number-pad"
+                          value={draftStr}
+                          onChangeText={(txt) =>
+                            setInlineDrafts((prev) => ({ ...prev, [sess.id]: txt.replace(/[^0-9]/g, '') }))
+                          }
+                          editable={!isRowSaving}
+                        />
+                        <TouchableOpacity
+                          onPress={() => {
+                            const next = draftNum + 1;
+                            setInlineDrafts((prev) => ({ ...prev, [sess.id]: String(next) }));
+                          }}
+                          disabled={isRowSaving}
+                          style={{ padding: 6 }}
+                        >
+                          <Ionicons name="add-circle" size={22} color={Colors.primary} />
+                        </TouchableOpacity>
+                      </View>
+
+                      {/* Action Buttons */}
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, justifyContent: 'flex-end', minWidth: 140 }}>
+                        <TouchableOpacity
+                          onPress={() => handleInlineSaveSession(sess)}
+                          disabled={isRowSaving}
+                          activeOpacity={0.85}
+                          style={{
+                            backgroundColor: Colors.primary,
+                            paddingVertical: 9,
+                            paddingHorizontal: 14,
+                            borderRadius: 10,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 5,
+                          }}
+                        >
+                          {isRowSaving ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : (
+                            <>
+                              <Ionicons name="checkmark" size={16} color="#FFFFFF" />
+                              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Save</Text>
+                            </>
+                          )}
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          onPress={() => setInlineDeleteId(sess.id)}
+                          disabled={isRowSaving}
+                          style={{
+                            backgroundColor: '#FEF2F2',
+                            borderColor: '#FCA5A5',
+                            borderWidth: 1,
+                            paddingVertical: 9,
+                            paddingHorizontal: 10,
+                            borderRadius: 10,
+                          }}
+                          accessibilityLabel="Delete entry"
+                        >
+                          <Ionicons name="trash-outline" size={16} color="#DC2626" />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : (
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        backgroundColor: '#FEF2F2',
+                        borderColor: '#FCA5A5',
+                        borderWidth: 1,
+                        borderRadius: 10,
+                        padding: 8,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <Text style={{ color: '#991B1B', fontSize: 12, fontWeight: '700' }}>
+                        Delete this {malas} Mala entry?
+                      </Text>
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        <TouchableOpacity
+                          onPress={() => setInlineDeleteId(null)}
+                          style={{ paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#FCA5A5' }}
+                        >
+                          <Text style={{ color: '#991B1B', fontSize: 12, fontWeight: '700' }}>Cancel</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => handleInlineDeleteSession(sess)}
+                          disabled={isRowSaving}
+                          style={{ paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#DC2626' }}
+                        >
+                          {isRowSaving ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : (
+                            <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Delete</Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    </View>
                   )}
                 </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <View style={[styles.sessionPocketTag, { backgroundColor: '#FFF7ED' }]}>
-                    <Text style={styles.sessionPocketTagText}>
-                      {sess.malaType.replace('_', ' ')}
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    onPress={() => openSessionEditor(sess)}
-                    style={{
-                      padding: 6,
-                      borderRadius: 8,
-                      backgroundColor: '#FFF7ED',
-                      borderWidth: 1,
-                      borderColor: '#FED7AA',
-                    }}
-                    accessibilityLabel="Edit session"
-                  >
-                    <Ionicons name="create-outline" size={15} color={Colors.primary} />
-                  </TouchableOpacity>
-                </View>
-              </TouchableOpacity>
-            ))}
+              );
+            })}
           </View>
         ) : (
           <View style={styles.emptyDayNotice}>
