@@ -291,26 +291,39 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   async onModuleInit() {
-    try {
-      await this.$connect();
-      this.logger.log('✅ Connected to authoritative PostgreSQL database server.');
-    } catch (err: any) {
-      this.isOfflineMode = true;
-      this.logger.warn(`⚠️ PostgreSQL server offline (${err.message}). Activating MongoDB Atlas Cloud Persistence Mode.`);
-      await this.seedInMemoryDatabase();
-      this.attachInMemoryProxy();
+    const dbUrl = process.env.DATABASE_URL || '';
+    const hasPostgresUrl = dbUrl.startsWith('postgres://') || dbUrl.startsWith('postgresql://');
 
-      // Attempt to load and sync with MongoDB Atlas
-      await this.loadFromMongo();
-      await this.syncAllPendingToMongo();
-
-      // Whenever MongoDB connects or reconnects, synchronize records
-      mongoose.connection.on('connected', async () => {
-        this.logger.log('🔄 MongoDB Atlas connected. Synchronizing records with memory cache...');
-        await this.loadFromMongo();
-        await this.syncAllPendingToMongo();
-      });
+    if (hasPostgresUrl) {
+      try {
+        await this.$connect();
+        this.logger.log('✅ Connected to authoritative PostgreSQL database server.');
+        return;
+      } catch (err: any) {
+        this.logger.warn(`⚠️ PostgreSQL server offline (${err.message}). Activating MongoDB Atlas Cloud Persistence Mode.`);
+      }
+    } else {
+      this.logger.log('ℹ️ No PostgreSQL DATABASE_URL configured. Activating MongoDB Atlas Cloud Persistence Mode.');
     }
+
+    this.isOfflineMode = true;
+    await this.seedInMemoryDatabase();
+    this.attachInMemoryProxy();
+
+    // Attempt to load from MongoDB Atlas
+    const loadedFromMongo = await this.loadFromMongo();
+    if (!loadedFromMongo || this.memoryUsers.size === 0) {
+      await this.syncAllPendingToMongo();
+    }
+
+    // Whenever MongoDB connects or reconnects, synchronize records
+    mongoose.connection.on('connected', async () => {
+      this.logger.log('🔄 MongoDB Atlas connected. Synchronizing records with memory cache...');
+      const loaded = await this.loadFromMongo();
+      if (!loaded || this.memoryUsers.size === 0) {
+        await this.syncAllPendingToMongo();
+      }
+    });
   }
 
   async onModuleDestroy() {

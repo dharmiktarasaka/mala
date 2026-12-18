@@ -41,6 +41,28 @@ async function bootstrap() {
   const expressInstance = app.getHttpAdapter().getInstance();
   expressInstance.set('trust proxy', 1);
 
+  // Early CORS & preflight handler so headers are always present even on errors
+  expressInstance.use((req: any, res: any, next: any) => {
+    const origin = req.headers?.origin;
+    if (origin) {
+      res.header('Access-Control-Allow-Origin', origin);
+      res.header('Vary', 'Origin');
+    } else {
+      res.header('Access-Control-Allow-Origin', '*');
+    }
+    res.header('Access-Control-Allow-Credentials', 'true');
+    res.header('Access-Control-Allow-Methods', 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS');
+    res.header(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, Accept, X-Requested-With, Origin',
+    );
+    res.header('Access-Control-Expose-Headers', 'Content-Range, X-Content-Range');
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
+  });
+
   // Configurable dynamic CORS supporting credentials and any origin (including Vercel, localhost, mobile)
   app.enableCors({
     origin: (origin, callback) => {
