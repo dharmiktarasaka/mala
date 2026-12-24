@@ -25,9 +25,16 @@ export class SubscriptionsController {
     return this.subscriptionsService.getCurrentSubscription(user.userId);
   }
 
+  @Post('create-order')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Create a real Razorpay payment order for Premium upgrade' })
+  async createOrder(@CurrentUser() user: RequestUser) {
+    return this.subscriptionsService.createRazorpayOrder(user.userId);
+  }
+
   @Post('upgrade')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Validate IAP receipt and upgrade to Premium' })
+  @ApiOperation({ summary: 'Verify Razorpay / IAP payment and upgrade to Premium' })
   async upgrade(
     @CurrentUser() user: RequestUser,
     @Body() dto: UpgradeSubscriptionDto,

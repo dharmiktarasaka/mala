@@ -36,12 +36,7 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Request OTP for mobile authentication' })
   async requestOtp(@Body() dto: RequestOtpDto) {
-    // Simulated OTP dispatch (in sandbox / dev, code is 108108)
-    return {
-      success: true,
-      message: 'OTP sent to mobile number. For testing, use 108108',
-      phone: dto.phone,
-    };
+    return this.authService.requestOtp(dto.phone);
   }
 
   @Post('otp/verify')

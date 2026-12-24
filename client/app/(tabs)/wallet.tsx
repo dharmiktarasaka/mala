@@ -33,8 +33,10 @@ export default function WalletScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
   const [selectedTx, setSelectedTx] = useState<any>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchWalletAndTransactions = async () => {
+    setLoadError(null);
     try {
       const [walletRes, txRes]: any = await Promise.all([
         apiClient.get('/wallet/dashboard'),
@@ -53,8 +55,8 @@ export default function WalletScreen() {
       if (txRes.data?.items) {
         setTransactions(txRes.data.items);
       }
-    } catch {
-      // offline / demo fallback
+    } catch (err: any) {
+      setLoadError(err?.response?.data?.message || err?.message || 'Unable to sync wallet from server');
     }
   };
 
@@ -98,6 +100,38 @@ export default function WalletScreen() {
           />
         }
       >
+        {loadError ? (
+          <View
+            style={{
+              backgroundColor: '#FEF2F2',
+              borderWidth: 1,
+              borderColor: '#FECACA',
+              borderRadius: 12,
+              padding: 12,
+              marginBottom: 12,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+            }}
+          >
+            <Text style={{ flex: 1, color: '#B91C1C', fontSize: 12, fontWeight: '600' }}>
+              {loadError}
+            </Text>
+            <TouchableOpacity
+              onPress={fetchWalletAndTransactions}
+              style={{
+                backgroundColor: '#DC2626',
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 8,
+              }}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         {/* Authoritative Ledger Balance Card */}
         <WalletBalanceCard
           balance={wallet?.balance ?? (user?.walletBalance || 0)}

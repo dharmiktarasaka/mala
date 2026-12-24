@@ -3,14 +3,27 @@ import {
   ConflictException,
   UnauthorizedException,
   BadRequestException,
+  ServiceUnavailableException,
+  Logger,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
+import * as crypto from 'crypto';
+import mongoose from 'mongoose';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RegisterDto, LoginDto, RefreshTokenDto, VerifyOtpDto } from './dto/auth.dto';
 
+interface OtpRecord {
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
+}
+
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+  private otpStore = new Map<string, OtpRecord>();
+
   constructor(
     private prisma: PrismaService,
     private jwtService: JwtService,
@@ -224,14 +237,137 @@ export class AuthService {
     }
   }
 
+  async requestOtp(rawPhone: string) {
+    const phone = rawPhone.trim();
+    if (!phone || phone.length < 8) {
+      throw new BadRequestException('Please enter a valid mobile number with country code');
+    }
+
+    const code = String(crypto.randomInt(100000, 999999));
+    const codeHash = await bcrypt.hash(code, 8);
+    const expiresAt = Date.now() + 5 * 60 * 1000; // 5 minutes
+    const record: OtpRecord = { codeHash, expiresAt, attempts: 0 };
+
+    this.otpStore.set(phone, record);
+    if (mongoose.connection.readyState === 1 && mongoose.connection.db) {
+      try {
+        await mongoose.connection.db
+          .collection('otp_codes')
+          .updateOne({ phone }, { $set: { phone, ...record } }, { upsert: true });
+      } catch {}
+    }
+
+    const twilioSid = process.env.TWILIO_ACCOUNT_SID;
+    const twilioToken = process.env.TWILIO_AUTH_TOKEN;
+    const twilioFrom = process.env.TWILIO_PHONE_NUMBER;
+    const msg91Key = process.env.MSG91_AUTH_KEY;
+    const msg91TemplateId = process.env.MSG91_TEMPLATE_ID;
+
+    if (twilioSid && twilioToken && twilioFrom) {
+      const authHeader = Buffer.from(`${twilioSid}:${twilioToken}`).toString('base64');
+      const body = new URLSearchParams({
+        To: phone,
+        From: twilioFrom,
+        Body: `Your MALA verification code is ${code}. Valid for 5 minutes.`,
+      });
+      const resp = await fetch(
+        `https://api.twilio.com/2010-04-01/Accounts/${twilioSid}/Messages.json`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${authHeader}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: body.toString(),
+        },
+      );
+      if (!resp.ok) {
+        const errText = await resp.text();
+        this.logger.error(`Twilio SMS failed: ${errText}`);
+        throw new ServiceUnavailableException('Failed to send OTP SMS. Please try again.');
+      }
+      return { success: true, message: 'OTP sent to your mobile number via SMS.' };
+    }
+
+    if (msg91Key && msg91TemplateId) {
+      const resp = await fetch('https://control.msg91.com/api/v5/otp', {
+        method: 'POST',
+        headers: {
+          authkey: msg91Key,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          template_id: msg91TemplateId,
+          mobile: phone.replace(/^\+/, ''),
+          otp: code,
+        }),
+      });
+      if (!resp.ok) {
+        const errText = await resp.text();
+        this.logger.error(`MSG91 SMS failed: ${errText}`);
+        throw new ServiceUnavailableException('Failed to send OTP SMS. Please try again.');
+      }
+      return { success: true, message: 'OTP sent to your mobile number via SMS.' };
+    }
+
+    if (process.env.NODE_ENV === 'production') {
+      throw new ServiceUnavailableException(
+        'SMS OTP provider is not configured. Please attach TWILIO_* or MSG91_* environment variables.',
+      );
+    }
+
+    this.logger.warn(`[DEV ONLY] OTP for ${phone}: ${code} (expires in 5m)`);
+    return {
+      success: true,
+      message: 'OTP generated (development mode — check server logs).',
+      phone,
+    };
+  }
+
   async verifyOtpAndLogin(dto: VerifyOtpDto) {
-    // Standard mock/secure OTP logic for mobile flow
-    // In production, integrate Twilio/AWS SNS/Firebase Phone Auth
-    if (dto.otp !== '108108' && dto.otp !== '123456') {
+    const phone = dto.phone.trim();
+    let record = this.otpStore.get(phone);
+
+    if (!record && mongoose.connection.readyState === 1 && mongoose.connection.db) {
+      try {
+        const doc = await mongoose.connection.db.collection('otp_codes').findOne({ phone });
+        if (doc) {
+          record = {
+            codeHash: doc.codeHash,
+            expiresAt: doc.expiresAt,
+            attempts: doc.attempts || 0,
+          };
+        }
+      } catch {}
+    }
+
+    if (!record) {
+      throw new BadRequestException('No OTP requested for this phone number. Please request a new OTP.');
+    }
+
+    if (Date.now() > record.expiresAt) {
+      this.otpStore.delete(phone);
+      throw new BadRequestException('OTP has expired. Please request a new one.');
+    }
+
+    if (record.attempts >= 5) {
+      this.otpStore.delete(phone);
+      throw new BadRequestException('Too many failed attempts. Please request a new OTP.');
+    }
+
+    const isMatch = await bcrypt.compare(dto.otp.trim(), record.codeHash);
+    if (!isMatch) {
+      record.attempts += 1;
+      this.otpStore.set(phone, record);
       throw new BadRequestException('Invalid verification code');
     }
 
-    const phone = dto.phone.trim();
+    this.otpStore.delete(phone);
+    if (mongoose.connection.readyState === 1 && mongoose.connection.db) {
+      try {
+        await mongoose.connection.db.collection('otp_codes').deleteOne({ phone });
+      } catch {}
+    }
     let user = await this.prisma.user.findUnique({
       where: { phone },
       include: { profile: true, wallet: true },

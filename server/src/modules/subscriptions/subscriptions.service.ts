@@ -1,15 +1,55 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 
 export interface UpgradeSubscriptionDto {
-  platform: 'GOOGLE_PLAY' | 'APPLE_IAP' | 'SYSTEM';
+  platform: 'RAZORPAY' | 'GOOGLE_PLAY' | 'APPLE_IAP';
   purchaseToken: string;
   productId: string;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  razorpaySignature?: string;
 }
 
 @Injectable()
 export class SubscriptionsService {
   constructor(private prisma: PrismaService) {}
+
+  async createRazorpayOrder(userId: string, amountInPaise = 19900) {
+    const keyId = process.env.RAZORPAY_KEY_ID;
+    const keySecret = process.env.RAZORPAY_KEY_SECRET;
+    if (!keyId || !keySecret) {
+      throw new ServiceUnavailableException(
+        'Payment gateway is not configured. Please attach RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.',
+      );
+    }
+
+    const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+    const resp = await fetch('https://api.razorpay.com/v1/orders', {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${auth}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        amount: amountInPaise,
+        currency: 'INR',
+        receipt: `mala_sub_${userId}_${Date.now()}`,
+      }),
+    });
+
+    if (!resp.ok) {
+      throw new BadRequestException('Unable to create Razorpay payment order');
+    }
+
+    const order: any = await resp.json();
+    return {
+      orderId: order.id,
+      amount: order.amount,
+      currency: order.currency,
+      keyId,
+    };
+  }
 
   async getCurrentSubscription(userId: string) {
     const sub = await this.prisma.subscription.findFirst({
@@ -58,9 +98,39 @@ export class SubscriptionsService {
   }
 
   async upgradeToPremium(userId: string, dto: UpgradeSubscriptionDto) {
-    // Backend validation of Apple IAP / Google Play Billing Receipt
-    if (!dto.purchaseToken || !dto.productId) {
-      throw new BadRequestException('Invalid store purchase receipt');
+    if (!dto.productId) {
+      throw new BadRequestException('Missing productId');
+    }
+
+    let verifiedTransactionId = dto.purchaseToken;
+
+    if (dto.platform === 'RAZORPAY') {
+      const keySecret = process.env.RAZORPAY_KEY_SECRET;
+      if (!keySecret) {
+        throw new ServiceUnavailableException(
+          'Razorpay is not configured. Please attach RAZORPAY_KEY_SECRET.',
+        );
+      }
+      if (!dto.razorpayOrderId || !dto.razorpayPaymentId || !dto.razorpaySignature) {
+        throw new BadRequestException('Missing Razorpay payment signature fields');
+      }
+      const expectedSig = crypto
+        .createHmac('sha256', keySecret)
+        .update(`${dto.razorpayOrderId}|${dto.razorpayPaymentId}`)
+        .digest('hex');
+      if (expectedSig !== dto.razorpaySignature) {
+        throw new BadRequestException('Invalid Razorpay payment signature');
+      }
+      verifiedTransactionId = dto.razorpayPaymentId;
+    } else {
+      if (!dto.purchaseToken) {
+        throw new BadRequestException('Invalid store purchase receipt');
+      }
+      if (process.env.NODE_ENV === 'production') {
+        throw new ServiceUnavailableException(
+          'Direct store receipt verification requires RAZORPAY or configured Apple/Google billing credentials in production.',
+        );
+      }
     }
 
     const now = new Date();
@@ -76,7 +146,7 @@ export class SubscriptionsService {
         startDate: now,
         endDate: oneYearLater,
         autoRenew: true,
-        originalTransactionId: dto.purchaseToken,
+        originalTransactionId: verifiedTransactionId,
       },
     });
 
