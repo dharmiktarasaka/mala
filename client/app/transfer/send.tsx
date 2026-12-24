@@ -47,6 +47,71 @@ export default function SendMalaScreen() {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [receipt, setReceipt] = useState<TransferReceipt | null>(null);
 
+  // Calendar Date Picker state (defaults to Today YYYY-MM-DD)
+  const formatDateKey = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const todayDateObj = new Date();
+  const todayStr = formatDateKey(todayDateObj);
+  const yesterdayObj = new Date(todayDateObj);
+  yesterdayObj.setDate(yesterdayObj.getDate() - 1);
+  const yesterdayStr = formatDateKey(yesterdayObj);
+
+  const [selectedDate, setSelectedDate] = useState<string>(todayStr);
+  const [showCalendarPicker, setShowCalendarPicker] = useState(false);
+  const [calYear, setCalYear] = useState(todayDateObj.getFullYear());
+  const [calMonth, setCalMonth] = useState(todayDateObj.getMonth());
+
+  const formatDisplayDate = (dateStr: string) => {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    const formatted = dt.toLocaleDateString('en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+    if (dateStr === todayStr) return `${formatted} (Today)`;
+    if (dateStr === yesterdayStr) return `${formatted} (Yesterday)`;
+    return formatted;
+  };
+
+  const monthNames = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+
+  const handlePrevMonth = () => {
+    if (calMonth === 0) {
+      setCalMonth(11);
+      setCalYear((y) => y - 1);
+    } else {
+      setCalMonth((m) => m - 1);
+    }
+  };
+
+  const handleNextMonth = () => {
+    if (calMonth === 11) {
+      setCalMonth(0);
+      setCalYear((y) => y + 1);
+    } else {
+      setCalMonth((m) => m + 1);
+    }
+  };
+
+  const buildCalendarCells = () => {
+    const firstDayOfMonth = new Date(calYear, calMonth, 1).getDay();
+    const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+    const cells: Array<{ day: number | null; dateStr?: string }> = [];
+    for (let i = 0; i < firstDayOfMonth; i++) {
+      cells.push({ day: null });
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateStr = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      cells.push({ day: d, dateStr });
+    }
+    return cells;
+  };
+
   const quickAmounts = [5, 10, 21, 51, 108];
 
   const fetchLiveBalance = async () => {
@@ -127,6 +192,7 @@ export default function SendMalaScreen() {
         amount: parseInt(amount, 10),
         note: note.trim() || undefined,
         pocket: selectedPocket === 'all' ? undefined : selectedPocket,
+        targetDate: selectedDate,
         idempotencyKey,
       });
 
@@ -328,6 +394,180 @@ export default function SendMalaScreen() {
             </View>
           </View>
 
+          {/* Calendar Date Selector for Recipient's Sadhana Day */}
+          <View style={styles.inputGroup}>
+            <Text style={[styles.label, { color: theme.textPrimary }]}>
+              Select Calendar Date (Recipient's Sadhana Day) *
+            </Text>
+            <TouchableOpacity
+              onPress={() => setShowCalendarPicker((prev) => !prev)}
+              style={[
+                styles.inputWrapper,
+                {
+                  backgroundColor: theme.surface,
+                  borderColor: showCalendarPicker
+                    ? activePocketConfig
+                      ? activePocketConfig.color
+                      : Colors.primary
+                    : theme.border,
+                  justifyContent: 'space-between',
+                },
+              ]}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+                <Ionicons
+                  name="calendar-outline"
+                  size={18}
+                  color={activePocketConfig ? activePocketConfig.color : Colors.primary}
+                  style={styles.inputIcon}
+                />
+                <Text style={{ fontSize: 14, fontWeight: '700', color: theme.textPrimary }}>
+                  {formatDisplayDate(selectedDate)}
+                </Text>
+              </View>
+              <Ionicons
+                name={showCalendarPicker ? 'chevron-up' : 'chevron-down'}
+                size={18}
+                color={theme.textSecondary}
+              />
+            </TouchableOpacity>
+
+            <View style={styles.chipsRow}>
+              <TouchableOpacity
+                onPress={() => {
+                  setSelectedDate(todayStr);
+                  setCalYear(todayDateObj.getFullYear());
+                  setCalMonth(todayDateObj.getMonth());
+                }}
+                style={[
+                  styles.amountChip,
+                  selectedDate === todayStr
+                    ? { backgroundColor: activePocketConfig ? activePocketConfig.color : Colors.primary }
+                    : { backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.chipText,
+                    { color: selectedDate === todayStr ? '#FFFFFF' : theme.textPrimary },
+                  ]}
+                >
+                  Today
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  setSelectedDate(yesterdayStr);
+                  setCalYear(yesterdayObj.getFullYear());
+                  setCalMonth(yesterdayObj.getMonth());
+                }}
+                style={[
+                  styles.amountChip,
+                  selectedDate === yesterdayStr
+                    ? { backgroundColor: activePocketConfig ? activePocketConfig.color : Colors.primary }
+                    : { backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.chipText,
+                    { color: selectedDate === yesterdayStr ? '#FFFFFF' : theme.textPrimary },
+                  ]}
+                >
+                  Yesterday
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setShowCalendarPicker((prev) => !prev)}
+                style={[
+                  styles.amountChip,
+                  showCalendarPicker
+                    ? { backgroundColor: activePocketConfig ? activePocketConfig.color : Colors.primary }
+                    : { backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.chipText,
+                    { color: showCalendarPicker ? '#FFFFFF' : theme.textPrimary },
+                  ]}
+                >
+                  📅 {showCalendarPicker ? 'Hide Calendar' : 'Pick Date'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {showCalendarPicker && (
+              <View
+                style={[
+                  styles.calendarCard,
+                  { backgroundColor: theme.surface, borderColor: theme.border },
+                ]}
+              >
+                <View style={styles.calendarHeader}>
+                  <TouchableOpacity onPress={handlePrevMonth} style={styles.calNavBtn}>
+                    <Ionicons name="chevron-back" size={18} color={theme.textPrimary} />
+                  </TouchableOpacity>
+                  <Text style={[styles.calMonthTitle, { color: theme.textPrimary }]}>
+                    {monthNames[calMonth]} {calYear}
+                  </Text>
+                  <TouchableOpacity onPress={handleNextMonth} style={styles.calNavBtn}>
+                    <Ionicons name="chevron-forward" size={18} color={theme.textPrimary} />
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.calWeekRow}>
+                  {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((w) => (
+                    <Text key={w} style={[styles.calWeekDay, { color: theme.textSecondary }]}>
+                      {w}
+                    </Text>
+                  ))}
+                </View>
+
+                <View style={styles.calGrid}>
+                  {buildCalendarCells().map((cell, idx) => {
+                    if (!cell.day || !cell.dateStr) {
+                      return <View key={`empty-${idx}`} style={styles.calDayCell} />;
+                    }
+                    const isSelected = cell.dateStr === selectedDate;
+                    const isToday = cell.dateStr === todayStr;
+                    const accent = activePocketConfig ? activePocketConfig.color : Colors.primary;
+                    return (
+                      <TouchableOpacity
+                        key={cell.dateStr}
+                        onPress={() => {
+                          setSelectedDate(cell.dateStr!);
+                          setShowCalendarPicker(false);
+                        }}
+                        style={[
+                          styles.calDayCell,
+                          isSelected && { backgroundColor: accent, borderRadius: 10 },
+                          !isSelected && isToday && { borderWidth: 1, borderColor: accent, borderRadius: 10 },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.calDayText,
+                            { color: isSelected ? '#FFFFFF' : theme.textPrimary },
+                            isSelected && { fontWeight: '800' },
+                          ]}
+                        >
+                          {cell.day}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+
+            <Text style={styles.helperText}>
+              📅 The transferred Mala will be added directly to the recipient&apos;s calendar on {selectedDate}.
+            </Text>
+          </View>
+
           <View style={styles.inputGroup}>
             <Text style={[styles.label, { color: theme.textPrimary }]}>
               Spiritual Note / Blessing (Optional)
@@ -425,6 +665,15 @@ export default function SendMalaScreen() {
 
                 <View style={styles.previewDetailRow}>
                   <Text style={[styles.previewDetailLabel, { color: theme.textSecondary }]}>
+                    Target Calendar Date:
+                  </Text>
+                  <Text style={[styles.previewDetailVal, { color: Colors.primary }]}>
+                    {formatDisplayDate(selectedDate)}
+                  </Text>
+                </View>
+
+                <View style={styles.previewDetailRow}>
+                  <Text style={[styles.previewDetailLabel, { color: theme.textSecondary }]}>
                     Current Available:
                   </Text>
                   <Text style={[styles.previewDetailVal, { color: theme.textPrimary }]}>
@@ -499,6 +748,12 @@ export default function SendMalaScreen() {
                   <View style={styles.receiptLine}>
                     <Text style={styles.receiptKey}>Pocket:</Text>
                     <Text style={styles.receiptValue}>{receipt.pocket}</Text>
+                  </View>
+                )}
+                {receipt.targetDate && (
+                  <View style={styles.receiptLine}>
+                    <Text style={styles.receiptKey}>Calendar Date:</Text>
+                    <Text style={styles.receiptValue}>{receipt.targetDate}</Text>
                   </View>
                 )}
                 <View style={styles.receiptLine}>
@@ -834,6 +1089,51 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
+  },
+  calendarCard: {
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 12,
+    marginTop: 8,
+  },
+  calendarHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  calNavBtn: {
+    padding: 6,
+    borderRadius: 8,
+  },
+  calMonthTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  calWeekRow: {
+    flexDirection: 'row',
+    marginBottom: 6,
+  },
+  calWeekDay: {
+    width: '14.28%',
+    textAlign: 'center',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  calGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  calDayCell: {
+    width: '14.28%',
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: 2,
+  },
+  calDayText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
 });
 

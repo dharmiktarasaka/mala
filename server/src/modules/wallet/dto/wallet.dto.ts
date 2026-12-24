@@ -32,6 +32,15 @@ export class TransferMalaDto {
   @IsString()
   @IsOptional()
   idempotencyKey?: string;
+
+  @ApiProperty({
+    description: 'Target calendar date (YYYY-MM-DD) to credit on recipient Sadhana Calendar',
+    example: '2026-12-20',
+    required: false,
+  })
+  @IsString()
+  @IsOptional()
+  targetDate?: string;
 }
 
 export class VerifyRecipientDto {

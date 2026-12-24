@@ -20,6 +20,7 @@ export interface TransferRequest {
   pocket?: string; // pocket to debit
   idempotencyKey?: string;
   referenceNote?: string;
+  targetDate?: string; // YYYY-MM-DD calendar date to credit on recipient's calendar
 }
 
 export interface AdminAdjustmentRequest {
@@ -38,10 +39,14 @@ export class LedgerService {
    * Execute an atomic banking-style Mala transfer with double-entry ledger bookkeeping.
    */
   async executeTransfer(dto: TransferRequest) {
-    const { senderUserId, recipientIdentifier, amount, pocket, idempotencyKey, referenceNote } = dto;
+    const { senderUserId, recipientIdentifier, amount, pocket, idempotencyKey, referenceNote, targetDate } = dto;
 
     if (!amount || amount <= 0 || !Number.isInteger(amount)) {
       throw new BadRequestException('Transfer amount must be a positive whole number of Mala');
+    }
+
+    if (targetDate && !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+      throw new BadRequestException('targetDate must be in YYYY-MM-DD format');
     }
 
     // 1. Check idempotency key to prevent double transfers
@@ -268,6 +273,7 @@ export class LedgerService {
             referenceNote: referenceNote || 'Spiritual Mala Offering',
             metadata: JSON.stringify({
               pocket: pocket || 'all',
+              targetDate: targetDate || undefined,
             }),
           },
         });
@@ -341,6 +347,29 @@ export class LedgerService {
           data: { balance: recipientNewBalance },
         });
 
+        // Credit recipient's Sadhana Calendar on the chosen targetDate
+        if (targetDate) {
+          const sessionTimestamp = new Date(`${targetDate}T12:00:00Z`);
+          const chosenPocket = pocket && pocket !== 'all' ? pocket : 'bonus';
+          const beadCount = amount * 108;
+          await (tx as any).malaPracticeSession.create({
+            data: {
+              userId: recipientUser.id,
+              beadCount,
+              targetCount: beadCount,
+              beadsPerMala: 108,
+              durationSeconds: amount * 600,
+              completedTarget: true,
+              malaType: chosenPocket,
+              note: referenceNote
+                ? `${referenceNote} (From @${senderWallet.user.username})`
+                : `Received ${amount} Mala from @${senderWallet.user.username}`,
+              startedAt: sessionTimestamp,
+              completedAt: sessionTimestamp,
+            },
+          });
+        }
+
         // Mark transaction as COMPLETED
         const finalizedTx = await tx.ledgerTransaction.update({
           where: { id: transactionRecord.id },
@@ -357,11 +386,14 @@ export class LedgerService {
             userId: recipientUser.id,
             type: 'MALA_RECEIVED',
             title: 'Mala Received!',
-            body: `You received ${amount} Mala from @${senderWallet.user.username}`,
+            body: targetDate
+              ? `You received ${amount} Mala from @${senderWallet.user.username} for ${targetDate}`
+              : `You received ${amount} Mala from @${senderWallet.user.username}`,
             dataJson: JSON.stringify({
               transactionId: finalizedTx.id,
               amount,
               senderUsername: senderWallet.user.username,
+              targetDate: targetDate || undefined,
             }),
           },
         });
@@ -554,6 +586,7 @@ export class LedgerService {
       amount: tx.amount,
       note: tx.referenceNote,
       pocket: meta.pocket,
+      targetDate: meta.targetDate,
       createdAt: tx.createdAt,
       sender: {
         userId: tx.sourceWallet?.user?.id,

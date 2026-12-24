@@ -62,6 +62,7 @@ export interface TransactionSummary {
   direction: 'SENT' | 'RECEIVED' | 'SYSTEM';
   note?: string;
   pocket?: string;
+  targetDate?: string;
   createdAt: string;
   counterparty: {
     userId?: string;
@@ -78,6 +79,7 @@ export interface TransferReceipt {
   amount: number;
   note?: string;
   pocket?: string;
+  targetDate?: string;
   createdAt: string;
   sender: {
     userId: string;

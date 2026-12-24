@@ -157,6 +157,7 @@ export class WalletService {
       pocket: dto.pocket,
       idempotencyKey: dto.idempotencyKey,
       referenceNote: dto.note,
+      targetDate: dto.targetDate,
     });
   }
 
